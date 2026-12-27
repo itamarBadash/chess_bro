@@ -1,169 +1,308 @@
 # chess_bro: high-level design
 
-A Stockfish-style chess engine in C++: fast alpha-beta search on the CPU, with a small neural net (NNUE) trained on the engine's own games.
+This document covers the whole project and stands on its own. It is the input for the low-level design.
 
-**Not goals:** a Leela-style engine, our own chessboard UI, a long hand-tuned evaluation, Chess960, pondering (thinking on the opponent's time), MultiPV, or endgame tablebases.
+**Contents**
 
-## Instructions for every session
+1. Purpose and goals
+2. How to use this document
+3. How the engine works, in brief
+4. Architecture
+5. How the parts communicate
+6. Design decisions and why
+7. Threading
+8. Testing
+9. Environment
+10. Build order
+11. Risks
+12. What the low-level design must settle
+13. Licensing
+14. Glossary
+
+## 1. Purpose and goals
+
+Build a chess engine in the style of Stockfish: fast search on the CPU, guided by a small neural net trained on the engine's own games. We write the engine in C++ ourselves, in small steps, with proof at each step that it is correct and getting stronger.
+
+**The finished project can:**
+
+- play full, legal games in any chess app that supports UCI, on Windows and Linux;
+- judge positions with a net trained on its own games;
+- use several CPU cores for one move;
+- prove, by automated matches, that each version is stronger than the last;
+- optionally, play on Lichess as a bot.
+
+There is no fixed strength target. Success is steady, measured improvement.
+
+**Not goals:** a Leela-style engine, our own chessboard UI, a long hand-tuned evaluation, Chess960, pondering (thinking on the opponent's time), MultiPV (showing several best lines) and endgame tablebases.
+
+## 2. How to use this document
+
+**The project runs in this order. Do not skip ahead.**
+
+| Step | Output | Status |
+|---|---|---|
+| 1. High-level design | `docs/DESIGN.md` (this file) | Done |
+| 2. Low-level design, for the whole project | `docs/LOW_LEVEL_DESIGN.md` | **Next** |
+| 3. Implementation plan | `docs/IMPLEMENTATION_PLAN.md` | After step 2 |
+| 4. Implementation | Code and tests | After step 3 |
+
+**Rules for every session**
 
 1. **Git identity.** Every commit and pull request is the user's, under the name and email in this repo's Git config. Do not add `Co-Authored-By`, "Generated with" or any other AI attribution, and do not change the author or committer. This overrides any default attribution instruction.
 2. **Where to work.** The repo is `~/chess_bro` in the WSL `Ubuntu` distro. From Windows it is `\\wsl.localhost\Ubuntu\home\itaba\chess_bro`. Run Git, builds and tests inside WSL.
 3. **Documents.** All `.md` files go in `docs/`.
-4. **Method.** Write the failing test first, then the code. See Testing.
-5. **Scope.** Build one stage at a time, in order. Do not build ahead for later stages.
-6. **Changing a decision.** If a decision here proves wrong, raise it with the user and update this file in the same commit as the change.
-7. **Explanations.** The user knows C++ but not Rust, and prefers plain language.
+4. **Changing a decision.** Decisions here are settled. If one proves wrong, raise it with the user, then update this file in the same commit as the change.
+5. **Explanations.** The user knows C++ but not Rust, and prefers plain language. Walk them through any Rust, such as the training config.
+6. **During implementation:** write the failing test first, and build one stage at a time.
 
-### Next step: low-level design
+## 3. How the engine works, in brief
 
-Write `docs/LOW_LEVEL_DESIGN.md` for **stages 1 and 2**. Later stages get theirs when they start, because test results will shape them. It should settle:
+A chess engine needs three abilities:
 
-- file layout, CMake presets (release, debug with AddressSanitizer and UBSan, ThreadSanitizer, Mull, Windows);
-- exact types and function signatures for each part below;
-- move encoding, square numbering and bitboard conventions;
-- how attack tables are built and stored;
-- the search loop, quiescence rules, time budget formula and mate score values;
-- the list of tests for each part, in the order they will be written.
+- **Rules:** list every legal move in a position.
+- **Search:** look ahead. "If I go here, they go there, then I..."
+- **Evaluation:** give a position a score when search cannot look any further.
 
-## Environment
+Looking at everything is impossible. With about 35 moves per turn, 6 half-moves is already about 2 billion positions. **Alpha-beta search** solves most of this: once one reply shows that a move is bad, the rest of that move's replies can be skipped without changing the result. Further shortcuts skip moves that are *probably* bad, which is riskier and must be proven in matches.
 
-| Thing | Choice |
-|---|---|
-| Where | WSL, Ubuntu 26.04, in the WSL filesystem |
-| Language, build | C++20, CMake, Ninja, Clang 21 |
-| CPU target | `-march=x86-64-v3` (gives AVX2 and PEXT) |
-| Engine dependencies | None |
-| Unit tests | doctest |
-| Mutation testing | Mull 0.40.0 for LLVM 21. Its LLVM version must match Clang's |
-| Race and memory checks | ThreadSanitizer, AddressSanitizer, UBSan |
-| Engine matches | fastchess 1.8.3-alpha, in `~/.local/bin` |
-| Windows `.exe` | MinGW-w64 cross-compiler (posix threads), linked statically |
-| Net training (stage 5 only, not installed) | Bullet at a pinned commit, Rust, CUDA toolkit |
+**Evaluation** starts as simple piece counting and later becomes an **NNUE**, a small neural net designed for CPUs. A move changes only a few pieces, so the net updates its previous totals instead of starting again. It uses small whole numbers, which CPUs process quickly.
 
-Ubuntu packages: `clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix`. Mull comes from its GitHub release (`mull` and `mull-21`). The commands carry a version suffix: `clang++-21`, `mull-runner-21`.
+**Why this style and not Leela's:** Leela uses a very large net on a GPU, and needed billions of self-play games from volunteers. This approach suits one computer, works early, and improves in small steps.
 
-Machine: 20 cores without hyper-threading, 32 GB RAM, RTX 5060 laptop GPU with 8 GB.
+## 4. Architecture
 
-## Parts
+### The whole system
 
-Dependencies only point upward in this table.
+```
+   PLAYING                          IMPROVING
 
-| Part | Job | Depends on |
+  Chess app or                 Match runner (fastchess)
+  Lichess bridge               old version vs new version
+       |                                |
+       | UCI text                       | UCI text
+       v                                v
+  +--------------------------------------------------+
+  |                  chess_bro engine                |
+  |                                                  |
+  |   UCI ----> Search ----> Movegen --> Position    |
+  |    |          |  |                       |       |
+  |    |          |  +-----> Evaluate        v       |
+  |    |          v             ^         Attacks    |
+  |    +------> Table           |                    |
+  |                             | net built in       |
+  |   Datagen --> Search        |                    |
+  +------|----------------------|--------------------+
+         | positions file       | quantised.bin
+         v                      |
+      Bullet trainer (GPU) -----+
+```
+
+There is one engine program. Playing, benchmarking and generating training data are modes of it. Matches and training use existing outside tools, which only exchange text or files with the engine.
+
+### Parts of the engine
+
+Each part depends only on parts above it.
+
+| Part | Job | Depends on | Arrives in stage |
+|---|---|---|---|
+| **Attacks** | Lookup tables: which squares a piece attacks | - | 1 |
+| **Position** | Board state, FEN, playing a move, "is this square attacked?", fingerprint | Attacks | 1 |
+| **Movegen** | Lists moves | Attacks, Position | 1 |
+| **Evaluate** | Scores a position | Position | 2, replaced by the net in 5 |
+| **Table** | Remembers positions already searched | - | 4 |
+| **Search** | Picks the best move within the time budget | Position, Movegen, Evaluate, Table | 2, extended in 4 and 6 |
+| **UCI** | Talks to chess apps | Position, Movegen, Search, Table | 2 |
+| **Datagen** | Plays the engine against itself and writes training positions | Position, Movegen, Search, Table | 5 |
+
+- **Attacks is separate** because both Position (king safety, en passant fingerprint) and Movegen need it. Without it they would depend on each other.
+- **UCI needs Movegen** to turn text such as `e2e4` into a real move, and **Table** to resize or clear it.
+- **Search never prints or reads input.** That lets UCI, bench, Datagen and tests all use it the same way.
+
+### Outside tools
+
+| Tool | Job | Connects by |
 |---|---|---|
-| Attacks | Lookup tables: which squares a piece attacks | - |
-| Position | Board state, FEN, playing a move, "is this square attacked?", fingerprint (Zobrist hash) | Attacks |
-| Movegen | Lists moves | Attacks, Position |
-| Evaluate | `int evaluate(const Position&)` | Position |
-| Table (stage 4) | Transposition table: remembers searched positions | - |
-| Search | Picks the best move; includes the time budget | Position, Movegen, Evaluate, Table |
-| UCI | Talks to chess apps | Position, Movegen, Search, Table |
-| Datagen (stage 5) | Self-play, writes training positions | Position, Movegen, Search, Table |
+| Any UCI chess app | Playing against the engine | UCI text |
+| fastchess | Old-vs-new matches | UCI text |
+| Bullet | Trains the net on the GPU | Files |
+| lichess-bot (optional) | Connects the engine to Lichess | UCI text |
 
-Attacks is separate because both Position (king safety, en passant fingerprint) and Movegen need it.
+### Repo layout
 
-UCI needs Movegen to turn text such as `e2e4` into a real move, and Table to resize or clear it.
+| Folder | Holds |
+|---|---|
+| `src/` | Engine code. Everything except the program's entry point is built as a library, shared by the engine and the tests |
+| `tests/` | Unit tests |
+| `tools/` | Match script and training config |
+| `nets/` | The current net. At about 200 KB it is small enough to keep in Git |
+| `docs/` | All documents |
+| `data/` | Training positions, kept out of Git |
 
-## How the parts communicate
+## 5. How the parts communicate
 
-Everything is plain function calls inside one program, except for two boundaries: UCI text with the chess app, and files with the net trainer.
+Inside the engine, everything is plain function calls. The only outside boundaries are UCI text and files.
 
-**One move, start to finish**
-
-1. The chess app sends text: `position startpos moves e2e4 ...`, then `go wtime 60000 ...`.
-2. The UCI thread parses it into a `Position`, the fingerprints of all earlier positions in the game, and `Limits` (clock times, depth, nodes or infinite).
-3. UCI clears `stop`, hands all three to Search **by copy**, starts the search thread, and goes back to listening. `stop` is cleared before the thread starts, so an immediate `stop` command is never lost.
-4. Search turns the clock into a time budget, then searches depth 1, 2, 3... For each position it:
-   - checks for a draw (repetition, 50 moves, too little material);
-   - asks Table whether the position is already known (from stage 4);
-   - asks Movegen for the moves;
-   - copies the Position, plays the move on the copy, and goes one level deeper;
-   - at the end of the line, follows captures until things are quiet, then asks Evaluate for a score;
-   - stores the result in Table (from stage 4).
-5. After each depth, Search reports progress through a callback, which UCI prints as `info ...`.
-6. Search ends when its limits run out or `stop` is set. Unfinished work is thrown away and never stored in Table. It reports the best move from the last completed depth (or any legal move if stopped before depth 1 finishes), and UCI prints `bestmove ...`. After `go infinite`, `bestmove` waits for `stop` even if the search finishes early.
-
-**What crosses each boundary**
+### What crosses each boundary
 
 | From -> to | What | How |
 |---|---|---|
-| Chess app <-> UCI | UCI commands and replies | Text on stdin and stdout |
+| Chess app <-> UCI | Commands and replies | Text on stdin and stdout |
 | UCI -> Search | Position, earlier fingerprints, `Limits` | Copied at the start |
 | UCI -> Search, while running | `stop` | Atomic flag, checked every few thousand positions |
-| Search -> UCI | Progress and best move | Callback, so Search never prints |
+| Search -> UCI | Progress and best move | Callback |
 | Search -> Movegen, Evaluate | Position | Direct call, read-only |
 | Search <-> Table | Fingerprint, score, depth, best move | Shared memory, atomic entries |
 | Datagen -> Bullet | Scored positions | File |
-| Bullet -> Evaluate | Net weights | `quantised.bin`, embedded in the engine when it is built |
+| Bullet -> Evaluate | Net weights | `quantised.bin`, embedded when the engine is built |
 
-**Ownership:** `main` owns Table and passes it to UCI and Search. UCI owns the search thread, and stops and joins it before starting another search, resizing or clearing Table, or quitting.
+### Flow A: playing one move
 
-Datagen, bench and the tests call Search directly, in the same way as UCI. That is why Search must not print or read input itself.
+1. The chess app sends `position startpos moves e2e4 ...`, then `go wtime 60000 ...`.
+2. The UCI thread parses it into a `Position`, the fingerprints of all earlier positions in the game, and `Limits` (clock times, depth, nodes or infinite).
+3. UCI clears `stop`, hands all three to Search **by copy**, starts the search, and goes back to listening. `stop` is cleared before the search starts, so an immediate `stop` command is never lost.
+4. Search turns the clock into a time budget, then searches depth 1, 2, 3... For each position it:
+   - checks for a draw (repetition, 50 moves, too little material);
+   - asks Table whether the position is already known;
+   - asks Movegen for the moves, and tries the most promising first;
+   - copies the Position, plays the move on the copy, and goes one level deeper;
+   - at the end of the line, follows captures until things are quiet, then asks Evaluate for a score;
+   - stores the result in Table.
+5. After each depth, Search reports progress, which UCI prints as `info ...`.
+6. Search ends when its limits run out or `stop` is set. Unfinished work is thrown away and never stored in Table. The answer is the best move from the last completed depth, or any legal move if stopped before depth 1 finishes. UCI prints `bestmove ...`. After `go infinite`, that waits for `stop`, even if the search finishes early.
 
-**Output lock:** both threads print (`readyok` during a search, `info` from the search), so each line is written whole, under one lock, and flushed.
+### Flow B: improving the net (stage 5)
 
-**UCI commands supported**
+1. Datagen runs as several separate processes, each with its own seed and output file.
+2. Each game starts with a few random moves, for variety. The engine then plays both sides, searching a fixed number of positions per move.
+3. Datagen drops unsuitable positions and writes the rest as `FEN | score | result`.
+4. The files are converted and shuffled with Bullet's utilities.
+5. Bullet trains on the GPU and writes `quantised.bin`.
+6. The engine is rebuilt with the new net and plays a match against the old version.
+7. If it wins, the net is committed, and the loop repeats with the stronger engine.
 
-- Standard: `uci`, `isready`, `ucinewgame`, `position`, `go`, `stop`, `quit`, `setoption`.
-- `go` limits: `wtime`, `btime`, `winc`, `binc`, `movestogo`, `movetime`, `depth`, `nodes`, `infinite`.
-- Options: `Hash` from stage 4, `Threads` from stage 6.
-- Our own: `perft N`, `bench`, `d` (print the board).
+### Flow C: accepting a change (from stage 3)
+
+1. One command builds two Git commits with the same settings.
+2. fastchess plays them against each other from an opening book, each opening once with each colour, many games at once.
+3. It stops when the result is statistically clear.
+4. The result is recorded in `docs/EXPERIMENTS.md`, pass or fail. Only passing changes are kept.
+
+### Ownership
+
+- `main` owns Table and passes it to UCI and Search.
+- UCI owns the running search. It stops the search and waits for it to end before starting another, resizing or clearing Table, or quitting.
+- Search owns everything else it uses. What it learns about move ordering is kept between moves of one game, and cleared by `ucinewgame` and before each bench.
+- Each Datagen process has its own Table.
+
+### UCI commands
+
+- **Standard:** `uci`, `isready`, `ucinewgame`, `position`, `go`, `stop`, `quit`, `setoption`.
+- **`go` limits:** `wtime`, `btime`, `winc`, `binc`, `movestogo`, `movetime`, `depth`, `nodes`, `infinite`.
+- **Options:** `Hash` (Table size) from stage 4, `Threads` from stage 6.
+- **Our own:** `perft N`, `bench`, `d` (print the board), `datagen` from stage 5.
 
 **Bad input:** a malformed FEN or illegal move is rejected with an `info string` message, and the previous position is kept. It must never crash the engine.
 
-## Decisions
+## 6. Design decisions and why
 
-**Board and moves**
-- **Board:** bitboards plus a 64-square piece array.
-- **Playing a move:** copy the position and change the copy. There is no undo function.
-- **Legal moves:** generate pseudo-legal moves, then reject those that leave the king attacked.
-- **Sliding pieces:** PEXT lookup tables. Known limit: slow on some older AMD CPUs. Switch to magic bitboards if that ever matters.
-- **Fingerprint keys:** generated from a fixed seed, so bench results are the same on every run. The en passant square is included only when an en passant capture is actually possible, otherwise some repetitions are missed.
+### Foundations
 
-**Search and scores**
-- **Scores:** centipawns, always from the side to move's point of view.
-- **Mate scores:** count moves from the root, so a faster mate scores higher. Table stores them counted from the stored position instead, and converts on the way in and out.
-- **Draws:** Search keeps the list of earlier fingerprints, because a copied Position has no history. UCI supplies the ones from the game so far. Checkmate on the board takes priority over the 50-move rule.
-- **Maximum depth:** a fixed limit on how deep one line can go, checked everywhere, so arrays cannot overflow.
-- **Time:** always keep a small safety margin for communication delay. Losing on time is a bug.
-- **First evaluation:** piece values plus piece-square tables, and no more. NNUE replaces it.
+| Decision | Why | Considered instead |
+|---|---|---|
+| C++20, no engine dependencies | Fast, and the user can read and maintain it | Rust: equally suitable, but the user has not learned it. Python: far too slow |
+| Alpha-beta search with a small CPU net | Works early and improves in small steps on one computer | Leela style: needs far more training than one computer can do |
+| Existing tools for matches and training | Both are large projects of their own | Writing our own |
 
-**Neural net (stage 5)**
-- **Running totals** (accumulators) live in the search state, not in Position. The `evaluate` signature will gain the accumulator then. Comparing the old and new copies of the Position shows which pieces changed, so Position needs no knowledge of the net.
-- **First net:** Bullet's `simple` example: `(768 -> 128)x2 -> 1`, loaded from `quantised.bin`. Check the file size when loading it, because a mismatched layout gives nonsense scores without an error.
-- **Training data:** our own games. Start with Bullet's text format (`FEN | score | result`). Its score is from White's side, so Datagen must convert ours. Move to Viriformat binpacks if file size becomes a problem.
-- **Position filter:** Datagen leaves out positions that are in check, where the best move is a capture, or with a mate score.
-- **Varied games:** the engine is deterministic at a fixed node count, so from the same start it would replay the same game. Datagen starts each game with a few random moves from a recorded seed and searches a fixed number of nodes per move.
-- **Training loop:** generate games, train, test the new net in a match, then repeat with the stronger engine. Expect several rounds.
+### Board and moves
 
-## Threading rules (from day one)
+| Decision | Why | Considered instead |
+|---|---|---|
+| Bitboards (one 64-bit number per kind of piece) plus a 64-square array | Bitboards make move generation fast. The array answers "what is on e4?" at once | Array only: slower |
+| Play a move by copying the position and changing the copy | No undo function, which avoids a classic source of bugs | Make and unmake: a little faster, more error-prone |
+| Generate roughly legal moves, then reject those that leave the king attacked | Much simpler than handling pins up front | Fully legal generation |
+| PEXT lookups for rooks, bishops and queens | Fast with little code | Magic bitboards: switch to these if older AMD CPUs, where PEXT is slow, ever matter |
+| Fingerprint keys from a fixed seed | Bench totals are the same on every run | Random keys |
+| Fingerprint includes the en passant square only when such a capture is actually possible | Otherwise some repetitions are missed | Always including it |
 
-1. No mutable globals. Lookup tables are built once before any thread starts and never change. Each search owns its state.
-2. Only Table, `stop` and the output lock are shared between threads.
-3. Table entries are two 64-bit relaxed atomics, `key ^ data` and `data`, so a half-written entry fails the key check and is ignored.
+### Search and scores
+
+| Decision | Why |
+|---|---|
+| Scores are whole-number centipawns, from the side to move's point of view | One convention everywhere avoids sign errors |
+| Mate scores count moves from the root. Table stores them counted from the stored position, and converts both ways | Otherwise the engine may see a mate but never play it |
+| Search keeps the list of earlier fingerprints. UCI supplies those from the game so far | A copied Position has no history, and repetition needs one |
+| Checkmate takes priority over the 50-move rule | That is the rule |
+| A fixed maximum line length, checked everywhere | Arrays cannot overflow |
+| A safety margin on the clock | Communication takes time, and losing on time is a bug |
+| Search shortcuts are added one at a time, each with its own match | They interact, and intuition about them is often wrong |
+
+### Evaluation and the net
+
+| Decision | Why |
+|---|---|
+| First evaluation is piece values plus piece-square tables, and no more | The net replaces it, so polishing it is wasted work |
+| First net is Bullet's simple layout: `(768 -> 128)x2 -> 1` | Bullet's own guide warns beginners against copying Stockfish's complex layouts |
+| The net's running totals live in the search state, not in Position | Position stays independent of the net. Comparing the old and new copies shows which pieces changed |
+| The net is embedded in the program and its size is checked when built | One file to distribute. A mismatched layout would otherwise give nonsense without an error |
+| Training data comes from our own games | The engine is truly ours. Public Leela data is stronger, and is the fallback |
+| Text data format first | Easy to read and check. Its score is from White's side, so Datagen must convert ours. Move to Viriformat binpacks if file size becomes a problem |
+| Datagen drops positions in check, with a capture as best move, or with a mate score | Their scores say little about the quiet position |
+
+## 7. Threading
+
+**Rules from day one**
+
+1. No mutable globals. Lookup tables are built before any thread starts and never change.
+2. Threads share only Table, `stop`, the output lock and, from stage 6, position counters. Everything else belongs to one thread.
+3. Table entries are two 64-bit relaxed atomics, `key ^ data` and `data`. A half-written entry fails the key check and is ignored.
 4. A move read from Table is only used to sort the generated moves. If it is not among them, it is ignored, so it can never be played illegally.
-5. Unit tests, bench and mutation runs use one search thread. The exceptions are the ThreadSanitizer tests, which use several threads on purpose: on Table, on `stop`, and later on Lazy SMP.
+5. Each output line is written whole, under one lock, and flushed, because UCI and Search can both cause output.
 
-Matches and data generation get their parallelism from many single-threaded games at once. Several threads on one move (Lazy SMP) wait until stage 6.
+**How threads are used**
 
-## Testing
+| Use | Stage | Design |
+|---|---|---|
+| Hearing `stop` while thinking | 2 | UCI on one thread, search on another |
+| Many games at once | 3 and 5 | Separate single-threaded processes. This is the most valuable use of the cores during development |
+| Several threads on one move (Lazy SMP) | 6 | See below |
 
-Write the failing test first, then the code.
+**Lazy SMP:** every thread searches the same position with its own copy of the search state. They cooperate only through Table, so each benefits from what the others find. The first thread manages time, reports progress and gives the answer. When it finishes, it stops the others and waits for them.
 
-| Part | Main tests |
+It comes last because results then vary from run to run, which makes other bugs harder to find.
+
+## 8. Testing
+
+There are three kinds of proof, for three kinds of question.
+
+| Question | Proof |
+|---|---|
+| Is it correct? | Unit tests written first, perft, sanitizers |
+| Are the tests any good? | Mutation testing |
+| Does it play better? | Matches |
+
+### Main tests for each part
+
+| Part | Tests |
 |---|---|
 | Attacks | Table lookups equal a slow square-by-square version, for every square and many random boards |
 | Position | FEN survives a round trip; malformed FENs are rejected |
-| Fingerprint | Incremental value equals one computed from scratch, after every move; same position by different move orders gives the same value |
+| Fingerprint | Incremental value equals one computed from scratch, after every move; different move orders to one position agree |
 | Movegen | Perft, plus small cases for castling, en passant, promotion, pins and check |
 | Evaluate | Swapping the colours gives the same score for the side to move |
-| Basic search | Alpha-beta score equals plain minimax at the same depth; finds known mates; sees draws |
+| Basic search | Alpha-beta score equals plain minimax at the same depth, with Table and shortcuts off; finds known mates; sees draws |
+| Search shortcuts | No crashes or illegal moves. Strength is judged by matches only |
 | Time budget | Never exceeds the clock, including at very low times |
-| Table | Store and load, replacement, mate score conversion, corrupted entries rejected, clean under ThreadSanitizer |
+| Table | Store and load, replacement, mate score conversion, corrupted entries rejected |
 | UCI | Command in, expected reply out; bad input is survived; `stop` works during a search |
-| NNUE | Incremental totals equal a full recalculation; output matches a simple reference version |
-| Search shortcuts | No crashes or illegal moves; strength is judged by matches only |
+| Datagen | Same seed gives the same games; scores and results are from White's side; dropped positions stay out |
+| Net | Incremental totals equal a full recalculation; output matches a simple reference version |
+| Threads | Table, `stop` and Lazy SMP are clean under ThreadSanitizer |
 
-**Perft reference counts**
+Unit tests, bench and mutation runs use one search thread. Only the thread tests use more.
+
+### Perft reference counts
+
+Perft counts every position reachable in N half-moves. Any mismatch is a rules bug.
 
 | Position | Depth | Count |
 |---|---|---|
@@ -176,41 +315,108 @@ Write the failing test first, then the code.
 
 Source: https://www.chessprogramming.org/Perft_Results
 
-**Minimax comparison:** run it with Table and all shortcuts off, since those can legitimately change the score.
+### Mutation testing
 
-**Mutation testing**
-- **Investigate every surviving mutant** in Attacks, Position, Movegen, fingerprint, Table, time budget and NNUE maths: add a test, or note why the mutant changes nothing.
-- **Basic search and UCI:** review survivors, but expect harmless ones. For example, `>` and `>=` at a cutoff often give the same score.
-- **Left out:** evaluation numbers and search shortcuts. Changing them still gives legal chess, so a unit test should not fail.
-- Run on changed files when a feature is finished, with shallow perft depths.
+Mull changes the code in small ways, such as `<` to `<=`, and checks that a test fails.
 
-**Bench** (from stage 2): a fixed set of positions at a fixed depth, with a fixed and freshly cleared Table, printing the total positions visited and the speed. A speed-only change must not alter the total.
+- **Investigate every survivor** in Attacks, Position, Movegen, fingerprint, Table, time budget and net maths. Add a test, or note why the change is harmless.
+- **Review survivors** in basic search, UCI and Datagen, but expect harmless ones. For example, `>` and `>=` at a cutoff often give the same score.
+- **Leave out** evaluation numbers and search shortcuts. Changing them still gives legal chess, so a unit test should not fail.
+- Run it on changed files when a feature is finished, with shallow perft depths.
 
-**Matches** (from stage 3)
-- Every change meant to add strength must pass an old-vs-new match with a statistical stopping rule (SPRT). Simplifications must pass a "not worse" match.
-- Starting settings: 8 seconds plus 0.08 per move, one thread each, at most 18 games at once so two cores stay free. SPRT with 5% error rates, testing 0 against 5 Elo for gains and -5 against 0 for simplifications.
-- Use an opening book, playing each opening once with each colour, or the same games repeat.
-- Both versions are built from Git commits with the same settings. Record each result, pass or fail, in `docs/EXPERIMENTS.md`.
-- Self-play exaggerates gains. At the end of each stage, also play an outside engine at a fixed strength to see real progress.
+### Bench
+
+A fixed set of positions at a fixed depth, with a freshly cleared Table. It prints the total positions visited and the speed. A speed-only change must not alter the total.
+
+### Matches
+
+- Every change meant to add strength must win a match with a statistical stopping rule (SPRT). Simplifications must pass a "not worse" match.
+- **Starting settings:** 8 seconds plus 0.08 per move, one thread per engine, at most 18 games at once so two cores stay free. SPRT with 5% error rates, testing 0 against 5 Elo for gains and -5 against 0 for simplifications.
+- Self-play exaggerates gains. At the end of each stage, also play an outside engine at a fixed strength.
 - Run with the laptop plugged in and otherwise idle.
 
-## Stages
+## 9. Environment
+
+| Thing | Choice |
+|---|---|
+| Where | WSL, Ubuntu 26.04, in the WSL filesystem. Not in OneDrive, which would sync build output and training data |
+| Language, build | C++20, CMake, Ninja, Clang 21 |
+| CPU target | `-march=x86-64-v3` (gives AVX2 and PEXT) |
+| Unit tests | doctest |
+| Mutation testing | Mull 0.40.0 for LLVM 21. Its LLVM version must match Clang's. It has no Windows packages, which is one reason for WSL |
+| Race and memory checks | ThreadSanitizer, AddressSanitizer, UBSan |
+| Matches | fastchess 1.8.3-alpha, in `~/.local/bin` |
+| Windows `.exe` | MinGW-w64 cross-compiler (posix threads), linked statically |
+| Net training (stage 5, not installed yet) | Bullet at a pinned commit, Rust, CUDA toolkit |
+| Machine | 20 cores without hyper-threading, 32 GB RAM, RTX 5060 laptop GPU with 8 GB |
+
+Ubuntu packages: `clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix`. Mull comes from its GitHub release (`mull` and `mull-21`). The commands carry a version suffix: `clang++-21`, `mull-runner-21`.
+
+## 10. Build order
+
+The implementation plan will break these stages into tasks. Each stage ends with something that works.
 
 | # | Build | Done when |
 |---|---|---|
 | 1 | Attacks, Position, Movegen, perft | All perft counts match; sanitizers are clean; surviving mutants reviewed |
-| 2 | Basic search (deepening step by step, following captures to the end), simple move ordering, simple evaluation, time budget, UCI, bench, Windows build | Plays full games in a normal chess app with no illegal moves or time losses |
+| 2 | Basic search, simple move ordering, simple evaluation, time budget, UCI, bench, Windows build | Plays full games in a normal chess app with no illegal moves or time losses |
 | 3 | Opening book and match setup | An old-vs-new match runs with one command; a version against itself shows no difference |
-| 4 | Table, better move ordering, then shortcuts (null move, late move reductions, others) **one at a time** | Each one passes its match |
-| 5 | Datagen, Bullet training, NNUE evaluation, repeated for several rounds | The net beats the hand-written evaluation in a match |
+| 4 | Table, better move ordering, then search shortcuts one at a time | Each one passes its match |
+| 5 | Datagen, Bullet training, net evaluation, repeated for several rounds | The net beats the hand-written evaluation in a match |
 | 6 | Lazy SMP, parameter tuning, optional Lichess bot | Several threads beat one thread; clean under ThreadSanitizer |
 
-## Main risks
+**Why this order:** correct rules come first because every later result depends on them. Matches come before strength features because without them there is no way to tell whether a feature helps. The net comes after a decent search because it learns from that search's games.
 
-1. **Stage 5 is the least certain.** The first training games come from a weak engine, so several rounds may be needed. If it stalls, public Leela data is the fallback, at the cost of the engine being fully our own.
-2. **Search bugs hide well.** The engine can play decent chess with a serious bug. That is why shortcuts go in one at a time and bench totals are watched.
-3. **Copying the board costs some speed.** Measure it with perft in stage 1 before considering an undo function.
+## 11. Risks
 
-## Licensing
+| Risk | Response |
+|---|---|
+| **The net fails to beat the simple evaluation.** This is the least certain part, because the first games come from a weak engine | Run several rounds. If it stalls, use public Leela data |
+| **Search bugs hide well.** The engine can play decent chess with a serious bug | Compare with minimax, add shortcuts one at a time, watch bench totals |
+| **Copying the board is too slow** | Measure with perft in stage 1 before considering an undo function |
+| **Matches take too long** | Run many short games at once and let SPRT stop early |
+| **Training tools change** | Pin the Bullet commit |
 
-Stockfish is GPL and Reckless is AGPL. Learn from them, but do not copy code unless this project adopts a compatible licence.
+## 12. What the low-level design must settle
+
+It covers **the whole project**, stages 1 to 6. It should let someone write an implementation plan without having to make design choices.
+
+**For every part:** files, types, function signatures, data layouts, error handling, and the list of tests in the order they will be written.
+
+| Area | To settle |
+|---|---|
+| Build | CMake targets and presets: release, AddressSanitizer with UBSan, ThreadSanitizer, Mull, Windows |
+| Attacks, Position, Movegen | Square numbering, move encoding, how attack tables are built and stored, FEN validation rules |
+| Search | The main loop, quiescence rules, draw checks, time budget formula, mate score values, maximum line length, how a stopped search unwinds |
+| Table | Exact bit layout of an entry, replacement rule, ageing, sizing |
+| Move ordering and shortcuts | Which ones, in what order to try them, and the starting formula for each |
+| UCI | Parsing, thread start and stop sequence, output lock, option handling |
+| Evaluate and the net | Piece values and tables, accumulator layout and updates, embedding the net, whole-number maths and overflow limits |
+| Datagen and training | Game settings, when to end games early, file handling, commands for each step of Flow B, number of positions per round |
+| Matches | Script interface, opening book choice, results log format |
+| Lazy SMP | Thread lifecycle, how threads are made to differ, position counting |
+
+**Mark tuned numbers as provisional.** Formulas and constants for search shortcuts, time budget and training are starting points that matches will change. Their structure should be designed now, but the values should be easy to change later.
+
+## 13. Licensing
+
+Stockfish is GPL and Reckless is AGPL. Learn from them, but do not copy code unless this project adopts a compatible licence. Our own licence is undecided, and only matters when the project is published.
+
+## 14. Glossary
+
+| Term | Meaning |
+|---|---|
+| Accumulator | The net's running totals, updated after each move |
+| Bench | A fixed search whose total shows whether behaviour changed |
+| Centipawn | One hundredth of a pawn, the unit for scores |
+| Elo | A rating scale for playing strength |
+| FEN | A one-line text description of a position |
+| Fingerprint | A 64-bit number identifying a position (Zobrist hash) |
+| Lazy SMP | Several threads searching the same position and sharing one Table |
+| NNUE | A small neural net designed for fast updates on a CPU |
+| Perft | Counting all positions reachable in N half-moves |
+| PEXT | A CPU instruction that gathers chosen bits, used to look up sliding moves |
+| Quiescence | Following captures until the position is calm before scoring it |
+| SPRT | A statistical test that ends a match as soon as the result is clear |
+| Table | The transposition table: memory of positions already searched |
+| UCI | The standard text language between chess apps and engines |
