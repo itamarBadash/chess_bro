@@ -42,8 +42,8 @@ There is no fixed strength target. Success is steady, measured improvement.
 | Step | Output | Status |
 |---|---|---|
 | 1. High-level design | `docs/DESIGN.md` (this file) | Done |
-| 2. Low-level design, for the whole project | `docs/LOW_LEVEL_DESIGN.md` | **Next** |
-| 3. Implementation plan | `docs/IMPLEMENTATION_PLAN.md` | After step 2 |
+| 2. Low-level design, for the whole project | `docs/LOW_LEVEL_DESIGN.md` | Done |
+| 3. Implementation plan | `docs/IMPLEMENTATION_PLAN.md` | **Next** |
 | 4. Implementation | Code and tests | After step 3 |
 
 **Rules for every session**
@@ -133,7 +133,7 @@ Each part depends only on parts above it.
 |---|---|
 | `src/` | Engine code. Everything except the program's entry point is built as a library, shared by the engine and the tests |
 | `tests/` | Unit tests |
-| `tools/` | Match script and training config |
+| `tools/` | Match script, opening book and training config |
 | `nets/` | The current net. At about 200 KB it is small enough to keep in Git |
 | `docs/` | All documents |
 | `data/` | Training positions, kept out of Git |
@@ -240,7 +240,7 @@ Inside the engine, everything is plain function calls. The only outside boundari
 
 | Decision | Why |
 |---|---|
-| First evaluation is piece values plus piece-square tables, and no more | The net replaces it, so polishing it is wasted work |
+| First evaluation is piece values plus piece-square tables, with a second king table for when the opponent has no queen. Nothing more | The net replaces it, so polishing it is wasted work. The king table is the exception, because the first net learns from these games and should see sensible endgames |
 | First net is Bullet's simple layout: `(768 -> 128)x2 -> 1` | Bullet's own guide warns beginners against copying Stockfish's complex layouts |
 | The net's running totals live in the search state, not in Position | Position stays independent of the net. Comparing the old and new copies shows which pieces changed |
 | The net is embedded in the program and its size is checked when built | One file to distribute. A mismatched layout would otherwise give nonsense without an error |
