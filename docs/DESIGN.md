@@ -40,6 +40,8 @@ Write `docs/LOW_LEVEL_DESIGN.md` for **stages 1 and 2**. Later stages get theirs
 | Windows `.exe` | MinGW-w64 cross-compiler (posix threads), linked statically |
 | Net training (stage 5 only, not installed) | Bullet at a pinned commit, Rust, CUDA toolkit |
 
+Ubuntu packages: `clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix`. Mull comes from its GitHub release (`mull` and `mull-21`). The commands carry a version suffix: `clang++-21`, `mull-runner-21`.
+
 Machine: 20 cores without hyper-threading, 32 GB RAM, RTX 5060 laptop GPU with 8 GB.
 
 ## Parts
