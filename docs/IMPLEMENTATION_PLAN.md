@@ -281,7 +281,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** task check passes.
 - **Commit:** `Add position, FEN and attack queries`
 
-### [ ] 1.5 Position: playing a move
+### [x] 1.5 Position: playing a move
 
 - **Who:** Dev A, alongside 1.6.
 - **Builds:** `play`, `playNull` and the fingerprint updates.
