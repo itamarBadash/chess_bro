@@ -1,12 +1,16 @@
 #pragma once
 
 #include "position.h"
+#include "search.h"
 
+#include <atomic>
 #include <istream>
+#include <memory>
 #include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace cb {
@@ -22,9 +26,16 @@ private:
     std::mutex mutex;
 };
 
+// The limits in a `go` command, split into words. Every mistake is described in `problems`, and that limit left out.
+Limits parseLimits(const std::vector<std::string>& words, std::vector<std::string>& problems);
+
+// The line that reports a finished depth.
+std::string infoLine(const SearchInfo& info);
+
 class Uci {
 public:
     explicit Uci(Output& output) : out(output) {}
+    ~Uci() { endSearch(); }
     void run(std::istream& in);             // until quit or end of input
     int runOnce(std::string_view command);  // for command-line use; returns the exit code
 
@@ -37,10 +48,17 @@ private:
     bool setOption(const Words& words);
     bool showPerft(const Words& words);
     void show();
+    void go(const Words& words);
+    void requestStop();  // the search ends soon after
+    void endSearch();    // stops it, and waits until it has printed its answer
     bool complain(const std::string& problem);  // prints an "info string" and returns false
 
     Output& out;
     Position pos = Position::start();
+    std::vector<std::uint64_t> earlierKeys;  // fingerprints of the game's earlier positions, without `pos`
+    std::unique_ptr<Searcher> searcher = std::make_unique<Searcher>();  // large, so on the heap
+    std::atomic<bool> stop = false;
+    std::thread thread;  // runs the search. Only the thread that reads the commands starts, stops or joins it.
 };
 
 }  // namespace cb

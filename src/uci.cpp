@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cb {
@@ -25,6 +27,17 @@ Words split(std::string_view line) {
         i = end;
     }
     return words;
+}
+
+// A whole number. One that is too long for 64 bits becomes the largest or the smallest that fits.
+std::optional<std::int64_t> readNumber(std::string_view text) {
+    std::int64_t value = 0;
+    const char* end = text.data() + text.size();
+    const auto [stop, problem] = std::from_chars(text.data(), end, value);
+    if (stop != end || problem == std::errc::invalid_argument) return std::nullopt;
+    if (problem == std::errc::result_out_of_range)
+        return text[0] == '-' ? std::numeric_limits<std::int64_t>::min() : std::numeric_limits<std::int64_t>::max();
+    return value;
 }
 
 std::optional<Move> findMove(const Position& pos, std::string_view text) {
@@ -48,15 +61,84 @@ void Output::line(std::string_view text) {
     stream << text << '\n' << std::flush;
 }
 
+Limits parseLimits(const Words& words, std::vector<std::string>& problems) {
+    Limits limits;
+    limits.start = std::chrono::steady_clock::now();
+    bool given = false;
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        const std::string& name = words[i];
+        // The number after the name, unless it is missing, bad or below `least`. As a word of its own it is skipped.
+        auto number = [&](std::int64_t least) {
+            auto value = i + 1 < words.size() ? readNumber(words[i + 1]) : std::nullopt;
+            if (value && *value < least) value.reset();
+            if (value) given = true;
+            else problems.push_back("bad number after " + name);
+            return value;
+        };
+        auto ms = [&] {
+            constexpr std::int64_t Most = 1'000'000'000;  // so that no later sum can overflow
+            auto value = number(std::numeric_limits<std::int64_t>::min());
+            if (value) value = std::clamp(*value, -Most, Most);
+            return value;
+        };
+
+        if (name == "infinite") {
+            limits.infinite = true;
+        } else if (name == "wtime") {
+            if (const auto time = ms()) limits.timeMs[White] = time;
+        } else if (name == "btime") {
+            if (const auto time = ms()) limits.timeMs[Black] = time;
+        } else if (name == "winc") {
+            if (const auto time = ms()) limits.incMs[White] = *time;
+        } else if (name == "binc") {
+            if (const auto time = ms()) limits.incMs[Black] = *time;
+        } else if (name == "movetime") {
+            if (const auto time = ms()) limits.moveTimeMs = time;
+        } else if (name == "movestogo") {
+            // 0 is what some apps send for "not known".
+            if (const auto count = number(0))
+                limits.movesToGo = int(std::min<std::int64_t>(*count, std::numeric_limits<int>::max()));
+        } else if (name == "depth") {
+            if (const auto count = number(1)) limits.depth = int(std::min<std::int64_t>(*count, MaxPly - 1));
+        } else if (name == "nodes") {
+            if (const auto count = number(1)) limits.nodes = std::uint64_t(*count);
+        }
+    }
+    if (!given) limits.infinite = true;
+    return limits;
+}
+
+std::string infoLine(const SearchInfo& info) {
+    std::ostringstream text;
+    text << "info depth " << info.depth << " seldepth " << info.selDepth << " score ";
+    if (info.score >= MateBound) {
+        text << "mate " << (Mate - info.score + 1) / 2;
+    } else if (info.score <= -MateBound) {
+        text << "mate " << -(Mate + info.score) / 2;
+    } else {
+        text << "cp " << info.score;
+    }
+    // nodes * 1000 fits until 18 * 10^15 positions, which takes years of searching.
+    const auto ms = std::uint64_t(std::max<std::int64_t>(1, info.timeMs));
+    text << " nodes " << info.nodes << " nps " << info.nodes * 1000 / ms << " time " << info.timeMs << " pv";
+    for (const Move m : info.line) text << ' ' << toText(m);
+    return text.str();
+}
+
 void Uci::run(std::istream& in) {
     for (std::string line; std::getline(in, line);) {
         const Words words = split(line);
-        if (!words.empty() && words[0] == "quit") return;
+        if (!words.empty() && words[0] == "quit") break;
         execute(words);
     }
+    endSearch();
 }
 
-int Uci::runOnce(std::string_view command) { return execute(split(command)) ? 0 : 1; }
+int Uci::runOnce(std::string_view command) {
+    const bool done = execute(split(command));
+    if (thread.joinable()) thread.join();  // let a search finish
+    return done ? 0 : 1;
+}
 
 bool Uci::execute(const Words& words) {
     if (words.empty()) return true;
@@ -72,7 +154,14 @@ bool Uci::execute(const Words& words) {
     } else if (name == "isready") {
         out.line("readyok");
     } else if (name == "ucinewgame") {
+        endSearch();
+        searcher->newGame();
         pos = Position::start();
+        earlierKeys.clear();  // only for tidiness: a search from the start position never looks at them
+    } else if (name == "stop") {
+        requestStop();
+    } else if (name == "go") {
+        go(words);
     } else if (name == "d") {
         show();
     } else if (name != "quit") {
@@ -89,6 +178,7 @@ bool Uci::complain(const std::string& problem) {
 bool Uci::setPosition(const Words& words) {
     const auto moves = std::find(words.begin(), words.end(), "moves");
     Position next = Position::start();
+    std::vector<std::uint64_t> nextKeys;
     if (words.size() > 1 && words[1] == "fen") {
         std::string error;
         const auto parsed = Position::fromFen(join(words.begin() + 2, moves), error);
@@ -102,25 +192,24 @@ bool Uci::setPosition(const Words& words) {
         for (auto word = moves + 1; word != words.end(); ++word) {
             const auto move = findMove(next, *word);
             if (!move) return complain("illegal move: " + *word);
+            nextKeys.push_back(next.key());
             next.play(*move);
         }
     pos = next;
+    earlierKeys = std::move(nextKeys);
     return true;
 }
 
 bool Uci::setOption(const Words& words) {
+    endSearch();
     const auto value = std::find(words.begin(), words.end(), "value");
     if (value - words.begin() < 3 || words[1] != "name") return complain("usage: setoption name N value V");
     return complain("unknown option: " + join(words.begin() + 2, value));  // there are none until stage 4
 }
 
 bool Uci::showPerft(const Words& words) {
-    int depth = 0;
-    if (words.size() > 1) {
-        const char* end = words[1].data() + words[1].size();
-        const auto [stop, problem] = std::from_chars(words[1].data(), end, depth);
-        if (problem != std::errc{} || stop != end) depth = 0;
-    }
+    endSearch();
+    const std::int64_t depth = words.size() > 1 ? readNumber(words[1]).value_or(0) : 0;
     if (depth < 1 || depth > 12) return complain("usage: perft N [fen], with N from 1 to 12");
 
     Position root = pos;
@@ -138,7 +227,7 @@ bool Uci::showPerft(const Words& words) {
     for (int i = 0; i < moves.size; ++i) {
         Position next = root;
         next.play(moves.moves[i]);
-        const std::uint64_t count = perft(next, depth - 1);
+        const std::uint64_t count = perft(next, int(depth) - 1);
         out.line(toText(moves.moves[i]) + ": " + std::to_string(count));
         total += count;
     }
@@ -148,6 +237,30 @@ bool Uci::showPerft(const Words& words) {
     out.line("Speed: " + std::to_string(std::uint64_t(double(total) / std::max(seconds.count(), 1e-6))) +
              " positions per second");
     return true;
+}
+
+void Uci::go(const Words& words) {
+    std::vector<std::string> problems;
+    const Limits limits = parseLimits(words, problems);  // before anything that takes time, as the clock is running
+    endSearch();
+    stop = false;
+    for (const std::string& problem : problems) complain(problem);
+    thread = std::thread([this, root = pos, earlier = earlierKeys, limits] {
+        const SearchResult result =
+            searcher->run(root, earlier, limits, stop, [this](const SearchInfo& info) { out.line(infoLine(info)); });
+        if (limits.infinite) stop.wait(false);
+        out.line("bestmove " + toText(result.best));
+    });
+}
+
+void Uci::requestStop() {
+    stop = true;
+    stop.notify_all();
+}
+
+void Uci::endSearch() {
+    requestStop();
+    if (thread.joinable()) thread.join();
 }
 
 void Uci::show() {

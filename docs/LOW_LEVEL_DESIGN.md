@@ -520,16 +520,20 @@ Lines are split on spaces, and a trailing `\r` is removed. Unknown commands are 
 | `stop` | Set `stop` and wake the search thread |
 | `setoption name N value V` | Stop and join; check the range; apply. Names ignore case |
 | `quit`, end of input | Stop, join, return |
-| `perft N` | Each root move with its count, then total, time and speed |
+| `perft N [fen]` | Each root move with its count, then total, time and speed. `N` is from 1 to 12. Without a FEN, it uses the current position |
 | `bench [depth]` | See below |
 | `d` | Board, FEN, fingerprint in hex, evaluation |
 | `datagen ...` [S5] | See section 15 |
 
 **`go` parsing:** unknown words are skipped. A bad number prints an `info string`, and that limit is ignored. With no limits at all, it means `infinite`. `depth` is limited to `MaxPly - 1`.
 
+Every time (`wtime`, `btime`, `winc`, `binc`, `movetime`) is held between -1,000,000,000 and 1,000,000,000 ms, so that no later sum can overflow. A larger one counts as 1,000,000,000 and a smaller one as -1,000,000,000, even if it is too long for 64 bits. It is not a bad number, because ignoring it could leave the engine without a limit.
+
+`depth` and `nodes` below 1 and `movestogo` below 0 are bad numbers. `movestogo 0` means "not known". Values larger than the engine can hold count as the largest it can.
+
 ### Starting and stopping
 
-1. `go`: stop and join any earlier search, set `stop = false`, record the start time, then start a thread with **copies** of position, keys and limits.
+1. `go`: record the start time, so that any wait counts against our clock. Stop and join any earlier search, set `stop = false`, then start a thread with **copies** of position, keys and limits.
 2. The thread runs the search, printing `info` lines through the callback.
 3. If `infinite`, it then waits on `stop` with `std::atomic::wait`.
 4. It prints `bestmove <move>`, or `bestmove 0000` if there is no legal move.

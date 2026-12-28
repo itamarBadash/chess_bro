@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 using namespace cb;
@@ -82,6 +83,12 @@ TEST_CASE("the last move before new time may use most of the clock") {
     CHECK(text(timeBudget(60030, 0, 1)) == "soft 36000, hard 54000");
     CHECK(text(timeBudget(60030, 60000, 1)) == "soft 54000, hard 54000");
     CHECK(text(timeBudget(60030, 0, 2)) == "soft 18000, hard 30000");  // two moves left: the usual half
+}
+
+TEST_CASE("the largest and smallest values that UCI passes on") {
+    // 999999970 usable, for one move. With the increment, 9/10 of it is the limit for both.
+    CHECK(text(timeBudget(1000000000, 1000000000, 1)) == "soft 899999973, hard 899999973");
+    CHECK(text(timeBudget(-1000000000, -1000000000, std::numeric_limits<int>::min())) == "soft 1, hard 1");
 }
 
 TEST_CASE("movetime: both limits are the time without the margin, and at least 1") {
