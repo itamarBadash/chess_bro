@@ -396,7 +396,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes with LLD 9 test 8 **unchanged**, and the position count for a depth 5 search of the start position is lower than before.
 - **Commit:** `Order captures and the previous best move first`
 
-### [ ] 2.7 UCI: commands that do not search
+### [x] 2.7 UCI: commands that do not search
 
 - **Who:** Dev B, alongside 2.3 to 2.5.
 - **Builds:** `Output`, `Uci` with `uci`, `isready`, `ucinewgame`, `position`, `setoption`, `perft`, `d` and `quit`. `main.cpp` becomes the real entry point. CMake supplies the version.
