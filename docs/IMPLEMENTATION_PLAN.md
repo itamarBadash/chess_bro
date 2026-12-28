@@ -124,7 +124,7 @@ Everything else is done by the building session.
 
 ## 4. What keeps the laptop busy
 
-These are estimates. They assume about 25 seconds per game with 18 at once, or roughly 2,600 games an hour. **Replace them with measured numbers after task 3.3.**
+Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, or **2,800 games an hour** with 18 at once. 23% of them were drawn, so the opening book stays. The match times below follow from that. The number of games a match needs, and the other rows, are still estimates.
 
 | Run | Rough time |
 |---|---|
@@ -132,7 +132,7 @@ These are estimates. They assume about 25 seconds per game with 18 at once, or r
 | Match, about +10 Elo | 2 hours |
 | Match, about +5 or 0 Elo | 6 hours |
 | Match, about +2.5 Elo (the hardest to tell apart) | 10 hours |
-| Match that reaches the 40,000 game limit | 15 hours |
+| Match that reaches the 40,000 game limit | 14 hours |
 | `--fixed 2000` | 45 minutes |
 | `--anchor` with 400 games | 10 minutes |
 | **All of stage 4** (18 rows with a match each) | 2 to 5 days of running, best spread over nights |
@@ -512,7 +512,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** all of those behave, and a `--fixed 20` run adds a correct row. Remove the trial rows before committing.
 - **Commit:** `Add match script and results log`
 
-### [ ] 3.3 Prove the script
+### [x] 3.3 Prove the script
 
 - **Who:** The lead runs it. No dev is needed unless something breaks.
 - **Does:** LLD 11, stage 3 checks 1 and 2.
