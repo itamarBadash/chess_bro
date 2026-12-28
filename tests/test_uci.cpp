@@ -1,3 +1,4 @@
+#include "evaluate.h"
 #include "position.h"
 #include "uci.h"
 
@@ -89,6 +90,12 @@ TEST_CASE("d shows the board, FEN, fingerprint and evaluation") {
     std::ostringstream key;
     key << std::hex << Position::start().key();
     CHECK(text.find("Fingerprint: " + key.str() + '\n') != std::string::npos);
+
+    std::string error;
+    const std::string queen = "4k3/8/8/8/8/8/8/3QK3 b - - 0 1";  // Black is to move, and behind
+    const int score = evaluate(Position::fromFen(queen, error).value());
+    REQUIRE(score < 0);
+    CHECK(replies("position fen " + queen + "\nd\n").ends_with("\nEvaluation: " + std::to_string(score) + '\n'));
 }
 
 // The FEN that `d` shows after these commands, with the first line of any complaint before it.
@@ -178,6 +185,19 @@ TEST_CASE("perft shows each first move with its count, then total, time and spee
     CHECK(text.ends_with(" positions per second\n"));
 }
 
+TEST_CASE("perft: total, time and speed agree with each other") {
+    const std::string text = replies("perft 4\n");
+    CAPTURE(text);
+    std::istringstream in(text.substr(text.find("Total: ")));
+    std::string word;
+    std::uint64_t total = 0, ms = 0, speed = 0;
+    in >> word >> total >> word >> ms >> word >> word >> speed;
+    REQUIRE(total == 197281);
+    // It took from `ms` up to `ms + 1` milliseconds, however fast the computer is. One more either way for rounding.
+    CHECK(speed + 1 >= total * 1000 / (ms + 1));
+    if (ms > 0) CHECK(speed <= total * 1000 / ms + 1);
+}
+
 TEST_CASE("perft uses the current position, or the FEN after the depth") {
     const std::string pawn = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
     CHECK(replies("position fen " + pawn + "\nperft 1\n").find("\nTotal: 6\n") != std::string::npos);
@@ -202,7 +222,9 @@ static std::string repliesInTurn(const std::vector<std::string>& commands) {
     std::ostringstream os;
     Output out(os);
     Uci uci(out);
-    for (const std::string& command : commands) CHECK(uci.runOnce(command) == 0);
+    // The extra time limit is only reached if the other limits are broken. The test then fails instead of hanging.
+    for (const std::string& command : commands)
+        CHECK(uci.runOnce(command.starts_with("go ") ? command + " movetime 5000" : command) == 0);
     return os.str();
 }
 
@@ -392,7 +414,7 @@ TEST_CASE("go searches the current position, and knows the earlier ones of the g
     CHECK(uci.runOnce(game) == 0);
     CHECK(uci.runOnce("position startpos moves e2e4 e2e5") == 1);
     CHECK(uci.runOnce("position fen 8/8 moves e2e4") == 1);
-    CHECK(uci.runOnce("go depth 1") == 0);
+    CHECK(uci.runOnce("go depth 1 movetime 5000") == 0);
     CHECK(os.str().find(" score cp 0 ") != std::string::npos);
 }
 
@@ -401,16 +423,16 @@ TEST_CASE("go without a legal move answers 0000") {
 }
 
 TEST_CASE("10,000 lines of random words never crash it, and every go gets one answer") {
-    // The numbers that can follow `perft` are small, or larger than it accepts.
+    // The depth of perft is fixed, so that a broken depth limit cannot make this test hang.
     constexpr const char* Commands[] = {"uci",       "isready", "ucinewgame", "position startpos", "position fen",
-                                        "setoption", "perft",   "d",          "go",                "stop"};
+                                        "setoption", "perft 2", "d",          "go",                "stop"};
     constexpr const char* Words[] = {
         "position", "startpos", "fen", "moves", "e2e4", "e7e5", "g1f3", "e1g1", "b7b8q", "0000", "name", "value",
         "Hash",
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
         "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", "4k3/8/8/8/8/8/8/4K3", "w", "b", "-", "KQkq", "go", "perft", "quit",
         "infinite",
-        "wtime", "btime", "winc", "binc", "movestogo", "movetime", "depth", "nodes", "0", "1", "2", "-1", "13", "1x",
+        "wtime", "btime", "winc", "binc", "movestogo", "movetime", "depth", "nodes", "0", "1", "2", "-1", "1x",
         "1000000001", "9223372036854775807", "99999999999999999999", "-99999999999999999999", "\t", "\xff", "\r", ""};
     SplitMix64 random{1};
     std::string input;
@@ -433,6 +455,49 @@ TEST_CASE("10,000 lines of random words never crash it, and every go gets one an
     CHECK(readyoks == readies);
 }
 
+TEST_CASE("go says which numbers were bad, and searches with the other limits") {
+    const std::string text = repliesInTurn({"go wtime x depth 1 nodes -5"});
+    CAPTURE(text);
+    CHECK(text.starts_with("info string bad number after wtime\ninfo string bad number after nodes\ninfo depth 1 "));
+    CHECK(text.find("\nbestmove ") != std::string::npos);
+}
+
+TEST_CASE("the time that go waits for an earlier search counts") {
+    // Printing the first bestmove takes 100 ms, and the second go has to wait for that.
+    struct SlowBuffer : std::stringbuf {
+        std::streamsize xsputn(const char* s, std::streamsize n) override {
+            if (std::string_view(s, std::size_t(n)).starts_with("bestmove") && !slept) {
+                slept = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            return std::stringbuf::xsputn(s, n);
+        }
+        bool slept = false;
+    } buffer;
+    std::ostream stream(&buffer);
+    Output out(stream);
+    std::istringstream in("go infinite\ngo depth 1\n");
+    Uci(out).run(in);
+
+    const std::string text = buffer.str(), second = text.substr(text.find("bestmove "));
+    CAPTURE(text);
+    const std::size_t time = second.find(" time ");
+    REQUIRE(time != std::string::npos);
+    CHECK(std::stoll(second.substr(time + 6)) >= 100);
+}
+
+TEST_CASE("run ends the search before it returns") {
+    std::ostringstream os;
+    Output out(os);
+    Uci uci(out);
+    for (const char* input : {"go infinite", "go infinite\nquit\n"}) {
+        os.str("");
+        std::istringstream in(input);
+        uci.run(in);
+        CHECK(os.str().find("bestmove ") != std::string::npos);
+    }
+}
+
 TEST_CASE("runOnce runs one command and returns the exit code") {
     std::ostringstream os;
     Output out(os);
@@ -443,7 +508,8 @@ TEST_CASE("runOnce runs one command and returns the exit code") {
         CAPTURE(good);
         CHECK(uci.runOnce(good) == 0);
     }
-    for (const char* bad : {"fly", "perft", "perft 13", "perft 1 x", "position fen x", "position startpos moves e2e5",
+    for (const char* bad : {"fly", "perft", "perft 13 7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
+                            "perft 1 x", "position fen x", "position startpos moves e2e5",
                             "position", "setoption", "setoption name Nonsense value 3"}) {
         CAPTURE(bad);
         CHECK(uci.runOnce(bad) == 1);

@@ -35,7 +35,7 @@ std::string infoLine(const SearchInfo& info);
 class Uci {
 public:
     explicit Uci(Output& output) : out(output) {}
-    ~Uci() { endSearch(); }
+    ~Uci() { endSearch(); }  // only to be safe: run() and runOnce() never leave a search running
     void run(std::istream& in);             // until quit or end of input
     int runOnce(std::string_view command);  // for command-line use; returns the exit code
 

@@ -157,7 +157,7 @@ bool Uci::execute(const Words& words) {
         out.line("readyok");
     } else if (name == "ucinewgame") {
         endSearch();
-        searcher->newGame();
+        searcher->newGame();  // does nothing before stage 4, so no test can tell
         pos = Position::start();
         earlierKeys.clear();  // only for tidiness: a search from the start position never looks at them
     } else if (name == "stop") {
