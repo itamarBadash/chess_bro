@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
+#include <cstdlib>
 #include <initializer_list>
 #include <string>
 #include <type_traits>
@@ -96,16 +98,31 @@ TEST_CASE("FEN round trip") {
     CHECK(pos.toFen() == "4k2r/8/8/8/8/8/8/R3K3 b Qk - 37 419");
 }
 
-TEST_CASE("fingerprint of a FEN is the XOR of the keys for what is in it") {
-    // The keys in the order the design lists them, made here a second time
-    SplitMix64 random{0x63686573735F6272};
-    std::uint64_t piece[12][64], castling[16], epFile[8];
-    for (auto& squareKeys : piece)
-        for (auto& key : squareKeys) key = random.next();
-    for (auto& key : castling) key = random.next();
-    for (auto& key : epFile) key = random.next();
-    const std::uint64_t blackToMove = random.next();
+// The keys in the order the design lists them, made here a second time
+struct Keys {
+    std::uint64_t piece[12][64], castling[16], epFile[8], blackToMove;
 
+    Keys() {
+        SplitMix64 random{0x63686573735F6272};
+        for (auto& squareKeys : piece)
+            for (auto& key : squareKeys) key = random.next();
+        for (auto& key : castling) key = random.next();
+        for (auto& key : epFile) key = random.next();
+        blackToMove = random.next();
+    }
+
+    std::uint64_t of(const Position& pos) const {
+        std::uint64_t key = castling[pos.castling()];
+        for (Square s = 0; s < 64; ++s)
+            if (pos.pieceOn(s) != NoPiece) key ^= piece[pos.pieceOn(s)][s];
+        if (pos.epSquare() != NoSquare) key ^= epFile[pos.epSquare() % 8];
+        return pos.sideToMove() == Black ? key ^ blackToMove : key;
+    }
+};
+
+TEST_CASE("fingerprint of a FEN is the XOR of the keys for what is in it") {
+    const Keys keys;
+    const auto& [piece, castling, epFile, blackToMove] = keys;
     const std::uint64_t kings = piece[King][at("e1")] ^ piece[6 + King][at("e8")];
     CHECK(fromFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").key() == (kings ^ castling[0]));
     CHECK(fromFen("4k3/8/8/8/8/8/8/4K3 b - - 0 1").key() == (kings ^ castling[0] ^ blackToMove));
@@ -116,6 +133,35 @@ TEST_CASE("fingerprint of a FEN is the XOR of the keys for what is in it") {
     const std::uint64_t pawns = kings ^ piece[Pawn][at("e5")] ^ piece[6 + Pawn][at("d5")] ^ castling[0];
     CHECK(fromFen("4k3/8/8/3pP3/8/8/8/4K3 w - - 0 2").key() == pawns);
     CHECK(fromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2").key() == (pawns ^ epFile[3]));
+
+    // Every piece on every square: a rank full of one piece, with the kings two and four ranks further on. The other
+    // side is to move, so it may be in check.
+    for (int i : {0, 1, 2, 3, 4, 6, 7, 8, 9, 10})
+        for (int rank = 0; rank < 8; ++rank)
+            for (std::size_t file = 0; file < 8; ++file) {
+                const Piece p = Piece(i);
+                if (typeOf(p) == Pawn && (rank == 0 || rank == 7)) continue;
+                std::string ranks[8];
+                for (std::string& text : ranks) text = "11111111";
+                ranks[rank] = std::string(8, "PNBRQKpnbrqk"[p]);
+                ranks[(rank + 2) % 8][file] = 'K';
+                ranks[(rank + 4) % 8][file] = 'k';
+                std::string fen = ranks[7];
+                for (int r = 6; r >= 0; --r) fen += '/' + ranks[r];
+                const Position pos = fromFen(fen + (colorOf(p) == White ? " b" : " w") + " - - 0 1");
+                CAPTURE(fen);
+                CHECK(pos.key() == keys.of(pos));
+            }
+    // En passant on every file
+    for (Square target = 40; target < 48; ++target) {
+        std::string rank = "11111111";
+        rank[std::size_t(target - 40)] = 'p';
+        rank[std::size_t(target - 40) ^ 1] = 'P';
+        const std::string square = {char('a' + target - 40), '6'};
+        const Position pos = fromFen("4k3/8/8/" + rank + "/8/8/8/4K3 w - " + square + " 0 1");
+        CHECK(pos.epSquare() == target);
+        CHECK(pos.key() == keys.of(pos));
+    }
 }
 
 static Bitboard attackedBy(const Position& pos, Color by) {
@@ -836,12 +882,64 @@ TEST_CASE("playNull passes the turn") {
     }
 }
 
+// What `after` must be, worked out from `before` and the move alone. checkAgainstFen() cannot see a mistake that
+// play() also writes into the FEN, such as a counter that was not reset.
+static void checkAgainstMove(const Position& before, Move m, const Position& after) {
+    const Color us = before.sideToMove(), them = opposite(us);
+    const Piece moved = before.pieceOn(m.from());
+    const bool pawn = moved == makePiece(us, Pawn), capture = before.pieceOn(m.to()) != NoPiece;
+
+    Piece board[64];
+    for (Square s = 0; s < 64; ++s) board[s] = before.pieceOn(s);
+    board[m.from()] = NoPiece;
+    board[m.to()] = m.kind() == Promotion ? makePiece(us, m.promotion()) : moved;
+    // En passant: the captured pawn is on the rank the capturer left and the file it went to.
+    if (m.kind() == EnPassant) board[m.from() / 8 * 8 + m.to() % 8] = NoPiece;
+    if (m.kind() == Castling) {
+        const Square a = m.from() / 8 * 8;
+        const bool kingSide = m.to() == a + 6;
+        board[kingSide ? a + 7 : a] = NoPiece;
+        board[kingSide ? a + 5 : a + 3] = makePiece(us, Rook);
+    }
+    for (Square s = 0; s < 64; ++s) CHECK(after.pieceOn(s) == board[s]);
+
+    CHECK(after.sideToMove() == them);
+    CHECK(after.halfmove() == (pawn || capture ? 0 : before.halfmove() + 1));
+    auto moveNumber = [](const Position& pos) {
+        const std::string fen = pos.toFen();
+        return std::stoi(fen.substr(fen.rfind(' ')));
+    };
+    CHECK(moveNumber(after) == moveNumber(before) + (us == Black ? 1 : 0));
+
+    // A right is lost when a move starts or ends on the home square of its king or rook, and only then.
+    int rights = before.castling();
+    for (const auto& [right, king, rook] : {std::array{1, 4, 7}, {2, 4, 0}, {4, 60, 63}, {8, 60, 56}})
+        for (Square s : {m.from(), m.to()})
+            if (s == king || s == rook) rights &= ~right;
+    CHECK(after.castling() == rights);
+
+    // After a double push, try the captures themselves.
+    Square ep = NoSquare;
+    if (pawn && std::abs(m.to() - m.from()) == 16)
+        for (Square from : {m.to() - 1, m.to() + 1}) {
+            const Square target = (m.from() + m.to()) / 2;
+            Position next = after;
+            if (from / 8 == m.to() / 8 && after.pieceOn(from) == makePiece(them, Pawn) &&
+                next.play(makeMove(from, target, EnPassant)))
+                ep = target;
+        }
+    CHECK(after.epSquare() == ep);
+}
+
 TEST_CASE("random games: the fingerprint and everything else equal a fresh position after every move") {
     int castles[2][2] = {}, enPassant[2] = {}, promotions[2][2][Queen + 1] = {}, rooksTakenAtHome[2] = {};
+    const Keys keys;
     playRandomGames([&](const Position& before, Move m, const Position& after) {
         CAPTURE(before.toFen());
         CAPTURE(toText(m));
+        checkAgainstMove(before, m, after);
         checkAgainstFen(after);
+        CHECK(after.key() == keys.of(after));
 
         const Color us = before.sideToMove();
         const bool capture = before.pieceOn(m.to()) != NoPiece;
