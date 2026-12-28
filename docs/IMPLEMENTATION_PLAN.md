@@ -745,12 +745,15 @@ The numbers in LLD 8 live in `timebudget.cpp`, so the tuner cannot reach them un
 
 ### [ ] 6.5 Lichess bot (optional)
 
-- **Who:** The user and the lead.
+- **Who:** The user and the lead. Dev B builds the option below.
 - **Does:** LLD 17, "Lichess bot", outside the repo.
+- **First, before the bot goes online:** add a UCI option `Move Overhead`, in milliseconds, that replaces the fixed 30 ms margin in `timebudget.cpp`. Default 30, so nothing changes locally. Online, every move also loses time to the network, so the margin must be adjustable. Update LLD 8 and the options list in LLD 10 in the same commit, and test first, like any engine code.
+- **Then test games with no extra time per move.** LLD 17 lets the bot accept 1+0, and this is where the engine can lose on time: with under about 31 ms left, a move costs more than its budget (found in 2.8, accepted by the user).
+- **If 6.4 also reaches the time numbers:** this option goes in first, and the tuner leaves the margin alone. It is a safety setting, not a strength setting.
 - **User:** creates the account and token, types the token in, and decides when the bot is online.
 - **Needs:** 6.2
-- **Done when:** the bot has finished one rated or casual game.
-- **Commit:** none
+- **Done when:** the bench total is unchanged with the default; test games without increment show no time losses at the chosen setting; the bot has finished one rated or casual game.
+- **Commit:** `Add the Move Overhead option`. None for the bot itself
 
 ### [ ] 6.6 Close the project
 
