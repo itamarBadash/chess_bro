@@ -7,11 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_compile_options(-march=x86-64-v3 -Wall -Wextra -Wshadow -Werror)
 
 # Headers are listed too, so that core has a source file before the first .cpp exists.
-file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp include/*.h)
 list(REMOVE_ITEM CORE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(core STATIC ${CORE_SOURCES})
 set_target_properties(core PROPERTIES LINKER_LANGUAGE CXX)
-target_include_directories(core PUBLIC src)
+target_include_directories(core PUBLIC include)
 
 add_executable(chess_bro src/main.cpp)
 target_link_libraries(chess_bro PRIVATE core)

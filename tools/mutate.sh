@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutation run for one part: mutates only src/PART.h and src/PART.cpp, runs only the suite PART.
+# Mutation run for one part: mutates only include/PART.h and src/PART.cpp, runs only the suite PART.
 # Exits 0 if every mutant was killed, 1 if some survived, 2 if the run could not be done.
 set -euo pipefail
 
@@ -9,7 +9,7 @@ die() { echo "mutate.sh: $*" >&2; exit 2; }
 part=$1
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-[[ -e src/$part.h || -e src/$part.cpp ]] || die "unknown part '$part': no src/$part.h or src/$part.cpp"
+[[ -e include/$part.h || -e src/$part.cpp ]] || die "unknown part '$part': no include/$part.h or src/$part.cpp"
 grep -qsF "TEST_SUITE_BEGIN(\"$part\")" tests/*.cpp || die "no test suite '$part' in tests/"
 
 [[ -r mull.yml ]] || die "cannot read mull.yml"
@@ -17,8 +17,10 @@ grep -qsF "TEST_SUITE_BEGIN(\"$part\")" tests/*.cpp || die "no test suite '$part
 # Mull picks the files while compiling, so it needs its own config and a clean build.
 cmake --preset mull || die "configuring failed"
 export MULL_CONFIG=$PWD/build/mull/mull.yml
-sed "s#^  - src/\.\*\$#  - /src/$part\\\\.(h|cpp)\$#" mull.yml > "$MULL_CONFIG"
-grep -qF "/src/$part\\." "$MULL_CONFIG" || die "mull.yml has no 'src/.*' line to replace"
+sed -e "s#^  - src/\.\*\$#  - /src/$part\\\\.cpp\$#" \
+    -e "s#^  - include/\.\*\$#  - /include/$part\\\\.h\$#" mull.yml > "$MULL_CONFIG"
+grep -qF "/src/$part\\.cpp" "$MULL_CONFIG" || die "mull.yml has no 'src/.*' line to replace"
+grep -qF "/include/$part\\.h" "$MULL_CONFIG" || die "mull.yml has no 'include/.*' line to replace"
 cmake --build build/mull --clean-first --target tests || die "build failed"
 
 # --no-cache: otherwise a mutant killed once counts as killed even after its test is gone.

@@ -37,8 +37,9 @@ This settles every item in section 12 of [DESIGN.md](DESIGN.md), for all six sta
 - **Errors:** outside input (UCI text, FEN, command arguments, files) is checked and reported. Internal mistakes, such as a full move list, are caught by `assert`, which is on in every build except release and Windows. The engine does not throw exceptions of its own.
 - **No mutable globals.** Lookup tables are `const`. The tuning build (section 17) is the only exception.
 - **No over-aligned local variables.** GCC on Windows does not reliably align the stack for AVX2. Data that needs 64-byte alignment lives in heap objects or in the program's read-only data.
+- **Folders.** The engine's `.h` files are in `include/` and its `.cpp` files in `src/`, both without subfolders.
 
-| File in `src/` | Holds | Stage |
+| File | Holds | Stage |
 |---|---|---|
 | `types.h` | Squares, pieces, moves, scores, bit helpers | 1 |
 | `attacks.h/.cpp` | Attack tables | 1 |
@@ -66,7 +67,7 @@ In stage 1, `main.cpp` supports only `perft N [fen]`, which is enough to measure
 
 | Target | Contents |
 |---|---|
-| `core` | Static library: all of `src/` except `main.cpp` |
+| `core` | Static library: all of `src/` except `main.cpp`, with the headers in `include/` |
 | `chess_bro` | `main.cpp` + `core` |
 | `tests` | `tests/*.cpp` + `core` + doctest. Not built for Windows |
 
@@ -1029,13 +1030,14 @@ mutators:
   - cxx_remove_void_call
 includePaths:
   - src/.*
+  - include/.*
 excludePaths:
   - src/evaluate\.cpp
-  - src/shortcuts\.h
+  - include/shortcuts\.h
   - src/main\.cpp
 ```
 
-`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config and points `MULL_CONFIG` to it.
+`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config, with only `src/PART.cpp` and `include/PART.h`, and points `MULL_CONFIG` to it.
 
 - `--no-cache`: without it, old results are reused even after the tests change.
 - The `mull` build has no coverage data on purpose. With it, Mull skips code it thinks no test runs, and it is sometimes wrong. Without it, every mutant is run, and code that no test runs shows up as survivors.

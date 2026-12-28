@@ -132,7 +132,8 @@ Each part depends only on parts above it.
 
 | Folder | Holds |
 |---|---|
-| `src/` | Engine code. Everything except the program's entry point is built as a library, shared by the engine and the tests |
+| `include/` | The engine's headers (`.h`) |
+| `src/` | Engine code (`.cpp`). Everything except the program's entry point is built as a library, shared by the engine and the tests |
 | `tests/` | Unit tests |
 | `tools/` | Match script, opening book and training config |
 | `nets/` | The current net. At about 200 KB it is small enough to keep in Git |

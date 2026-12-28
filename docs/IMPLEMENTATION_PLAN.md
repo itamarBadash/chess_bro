@@ -28,7 +28,7 @@ This is the order of work for building the engine, from an empty `src/` to stage
 
 **"Needs"** means merged into `main`, not just written.
 
-**Reading a task.** "LLD 5, tests 1-3" means tests 1 to 3 in the test list of LLD section 5. File names are in `src/` unless a folder is given. A part's tests always go in `tests/test_<part>.cpp`.
+**Reading a task.** "LLD 5, tests 1-3" means tests 1 to 3 in the test list of LLD section 5. Unless a folder is given, `.h` files are in `include/` and `.cpp` files in `src/`. A part's tests always go in `tests/test_<part>.cpp`.
 
 **When something does not fit.** Do not quietly work around the design. If a decision proves wrong, raise it with the user, and update the design in the same commit as the change.
 

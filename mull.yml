@@ -6,7 +6,8 @@ mutators:
   - cxx_remove_void_call
 includePaths:
   - src/.*
+  - include/.*
 excludePaths:
   - src/evaluate\.cpp
-  - src/shortcuts\.h
+  - include/shortcuts\.h
   - src/main\.cpp
