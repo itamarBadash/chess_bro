@@ -56,7 +56,7 @@ This settles every item in section 12 of [DESIGN.md](DESIGN.md), for all six sta
 | `nnue.h/.cpp`, `net_data.cpp` | Net maths; the embedded net | 5 |
 | `datagen.h/.cpp` | Self-play data | 5 |
 
-`tests/` has one `test_<part>.cpp` per part, plus `test_main.cpp`.
+`tests/` has one `test_<part>.cpp` per part, plus `test_main.cpp`, `test_perft.cpp` and the shared helper `random_games.h`.
 
 In stage 1, `main.cpp` supports only `perft N [fen]`, which is enough to measure speed. Stage 2 replaces it with UCI.
 
@@ -87,8 +87,9 @@ Common settings: C++20, extensions off, `-march=x86-64-v3`, `-Wall -Wextra -Wsha
 
 ### Test suites
 
-There is one test program. Each part is a doctest suite with the part's name. Two suites are special:
+There is one test program. Each part is a doctest suite with the part's name. Three suites are special:
 
+- `perft`: the full perft counts. Part of `unit`, but separate from `movegen` so that mutation runs, which take one part's suite, do not count 12 million positions for every mutant.
 - `slow`: start position perft 6 and other long checks. Excluded by default.
 - `threads`: tests that start threads. The only suite run under `tsan`.
 
@@ -290,7 +291,7 @@ std::uint64_t perft(const Position& pos, int depth);
 5. Noisy and Quiet are disjoint and together equal All, over random games.
 6. Swapping the colours gives the same number of moves.
 7. Perft from DESIGN.md section 8 at depth 3, for use with Mull.
-8. The full DESIGN.md perft counts. Start position depth 6 is in `slow`.
+8. In `perft`: the full DESIGN.md perft counts. Start position depth 6 is in `slow`.
 
 **Speed check at the end of stage 1:** time perft 6 from the start in `release`. At or above 10 million positions per second per core **(P)**, copying the board is fast enough. Below that, raise it with the user before considering an undo function.
 
@@ -733,6 +734,8 @@ Stored as distance from the stored position: add `ply` to scores at or above `Ma
 
 Every row is one commit and one match, **in this order**. Failed ones are removed, logged, and may be retried once at the end of the stage.
 
+Rows 1, 2, 4 and 5 are foundations, because later rows use them. If one of them does not pass, look for a bug, then stop and ask the user instead of going on without it.
+
 All formulas and numbers live in `shortcuts.h` as small inline functions and constants. `search.cpp` only calls them. So numbers change in one place, and mutation testing can skip that file.
 
 `Features::shortcuts` switches off every row that can change the result: 5 to 15 and 17. For row 5, only the skipping in quiescence counts. Rows 3, 4 and 16 only change the order. Row 18 only affects time.
@@ -746,7 +749,7 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 | 3 | **Killers** | Try quiet moves that just refuted a sibling | 2 per ply, newest first |
 | 4 | **History** | Prefer quiet moves that worked elsewhere | See below |
 | 5 | **Exchange evaluation** (SEE) | Work out who wins a series of captures on one square | Losing captures go last. Quiescence skips captures with SEE below 0 |
-| 6 | **Check extension** | Look one further when in check | `depth + 1` in check, while `ply < 2 * root depth` |
+| 6 | **Check extension** | Look one further when in check | `depth + 1` in check, while `ply < 2 * root depth`. Applies at every node, main line included and whatever the scores, and before the test for quiescence |
 | 7 | **Aspiration window** | Guess the score is near the last one | From depth 5, window ±25. On a miss, double the width and move only the failing side |
 | 8 | **Reverse futility** | Already far ahead, so stop | `depth <= 6` and `eval - 80 * depth >= beta`: return `eval` |
 | 9 | **Null move** | If passing the turn still wins, stop | `depth >= 3`, `eval >= beta`, the last move was not a pass, and we have a piece besides pawns and king. Search at `depth - 4 - depth / 4`. If `>= beta`, return it, or `beta` if it is a mate score |
@@ -914,6 +917,7 @@ Round `N` lives in `data/rN/`. Bullet is pinned to commit `ba82af5be80205abb930a
 
 | Step | Command |
 |---|---|
+| Set up, once | CUDA toolkit 12.8 or newer from NVIDIA's WSL-Ubuntu packages, with `CUDA_PATH` set to its folder. Ubuntu's own package is 12.4, which is too old for the RTX 5060 |
 | Set up, once | `cargo install --git https://github.com/jw1912/bullet --rev <commit> bullet-utils` |
 | 1. Generate | `tools/datagen.sh N POSITIONS`: 18 processes with seeds `1000 * N + 0..17`, writing `data/rN/00.txt` to `17.txt` |
 | 2. Convert each file | `bullet-utils convert --from text --input 00.txt --output 00.data` |
@@ -957,7 +961,7 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 - **Disk:** about 75 bytes a line, so 100 million is about 7.5 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
 - **If a net loses:** first check test 7 in section 14 and the data by eye. Then try a result weight of 0.4, then twice the data. If round 1 still fails after these, use public Leela data, as DESIGN.md says.
 - **Stop** after two rounds in a row fail to gain.
-- After the first winning net, retest the numbers for rules 8, 12 and 13 in section 13, because the net's scores are on a slightly different scale.
+- After the first winning net, rescale the centipawn numbers in rules 8 and 12 in section 13, because the net's scores are on a slightly different scale. Multiply them by the average size of the net's score divided by that of the old evaluation, over 10,000 positions from round 1. This is one change with one match. Rule 13 counts only material, so it stays.
 
 **Tests**
 

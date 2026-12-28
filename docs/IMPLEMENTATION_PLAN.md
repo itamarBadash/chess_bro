@@ -1,0 +1,758 @@
+# chess_bro: implementation plan
+
+This is the order of work for building the engine, from an empty `src/` to stage 6. [DESIGN.md](DESIGN.md) says what we build and why. [LOW_LEVEL_DESIGN.md](LOW_LEVEL_DESIGN.md), called **LLD** here, says exactly how. This file says **what to do next**, and does not repeat them.
+
+**Contents**
+
+1. How to use this plan
+2. Recipes used by many tasks
+3. What the user does
+4. What keeps the laptop busy
+5. The team: two devs and QA
+6. Stage 1: the rules of chess
+7. Stage 2: an engine that plays
+8. Stage 3: matches
+9. Stage 4: getting stronger
+10. Stage 5: the net
+11. Stage 6: more threads, tuning, Lichess
+
+## 1. How to use this plan
+
+**Picking up a task**
+
+1. Read section 2 of DESIGN.md. Its rules apply to every session and every agent.
+2. The work is done by two dev agents and checked by a QA agent. Section 5 says how. The session that starts them is called the **lead**.
+3. The lead gives each dev the first unticked task marked for them whose "Needs" are all ticked.
+4. The dev reads the LLD sections the task names, in full, before writing anything, and follows the recipes below.
+5. After QA passes the work, the lead merges it and ticks the box here.
+
+**"Needs"** means merged into `main`, not just written.
+
+**Reading a task.** "LLD 5, tests 1-3" means tests 1 to 3 in the test list of LLD section 5. File names are in `src/` unless a folder is given. A part's tests always go in `tests/test_<part>.cpp`.
+
+**When something does not fit.** Do not quietly work around the design. If a decision proves wrong, raise it with the user, and update the design in the same commit as the change.
+
+**Small names the LLD leaves open.** Use these, so that every session picks the same ones:
+
+| Name | Where | Used by |
+|---|---|---|
+| `std::string toText(Move)`: `e2e4`, `e7e8q`, `0000` | `types.h` | perft, UCI, bench |
+| `struct SplitMix64`, usable at compile time | `types.h` | Fingerprint keys, Datagen, tests |
+| Random-game helper, with a fixed seed | `tests/random_games.h` | Every "over random games" test |
+| `std::uint64_t bench(Table&, int depth, Output&)`, returning the total (no `Table` until stage 4) | `bench.h` | UCI, tests |
+
+Other private helpers are up to the session that writes them.
+
+## 2. Recipes used by many tasks
+
+All commands run in WSL, from your own folder (section 5), and start with that section's lock command, which is left out below. `<preset>` is one from LLD section 2.
+
+### Build and test
+
+```
+cmake --preset <preset>
+cmake --build build/<preset>
+ctest --test-dir build/<preset> -R unit --output-on-failure
+```
+
+One suite: `build/asan/tests --test-suite=position`.
+
+### Test first
+
+1. Write **one** test from the list and watch it fail for the reason you expect. Code that does not compile yet counts as failing.
+2. Write the least code that passes.
+3. Tidy up, run the suite again, and move to the next test on the list.
+
+Work in the `asan` preset. It has asserts on, and catches memory mistakes as they happen.
+
+### Task check: before every code commit
+
+- `unit` passes in `asan` **and** `release`.
+- If the task touches threads: `build/tsan/tests --test-suite=threads` is clean.
+- From task 2.10 on: run `bench` in `release`. If search or evaluation changed, end the commit message with `Bench: N`. If not, the total must be **the same as before**.
+
+### Mutation run
+
+`tools/mutate.sh PART`, when the last task for that part is finished. LLD section 18 says which parts need every survivor investigated and which need only a review. For each survivor, add a test or a short comment saying why no test can tell the difference. Then run it again.
+
+`types` and `bench` are not on the LLD's list, and get no run.
+
+### Commits
+
+- One task is normally one commit. Where a task is split between the devs, it is one commit each.
+- The author is the user, from the repo's Git config, for every agent. No AI attribution of any kind.
+- Devs commit only on their own branches. Only the lead changes `main`, and only after QA passes (section 5).
+- **Push only when the user says so.** The lead asks at the end of each stage, and at the backup points in stage 4. Only `main` is pushed.
+
+### Match recipe: from stage 4
+
+1. **Dev:** branch from `main` as `try/<name>`. Write the feature's tests first, run the task check, and commit with the `Bench: N` line.
+2. **QA:** check the commit **before** the match, so hours are not spent on broken code.
+3. **Lead:** tell the user a match is ready and roughly how long it may take (section 4). They plug in the laptop and leave it alone.
+4. **Lead:** `flock -x /tmp/chess_bro.lock tools/match.sh try/<name>`, from `~/chess_bro`.
+5. **QA:** check that the new row in `docs/EXPERIMENTS.md` agrees with fastchess's own output.
+6. **Lead:**
+   - **Pass:** `git merge --ff-only try/<name>` on `main`. The commit keeps its hash, so the log stays correct.
+   - **Fail or unclear:** leave the branch unmerged.
+   - **Broken** (time loss, illegal move or crash): this is a bug, not a result. It goes back to the dev as a failed check.
+7. **Lead:** commit the new row, pass or fail, and tick the task here: `Log match: <name> passed`.
+
+Nothing else is merged into `main` between the start of a match and its result.
+
+### Raising the bench depth
+
+If `bench` takes under 2 seconds in `release`, raise its depth in a commit that changes nothing else. Check this after tasks 4.2, 4.3, 4.11 and 5.8.
+
+## 3. What the user does
+
+Everything else is done by the building session.
+
+| When | What |
+|---|---|
+| Start of 1.9 | Hear the perft speed. Decide what to do **only if** it is below the target |
+| 2.12 | Install a Windows chess app that accepts UCI engines, such as Cute Chess or BanksiaGUI, and play one full game |
+| Before 3.2 | `sudo apt install stockfish` in WSL (version 17, already in Ubuntu's list) |
+| Every match and every long run | Plug in, turn off Windows sleep, leave the laptop alone. Closing WSL or sleeping ends the run |
+| 5.1 | Install Rust and CUDA (exact commands in the task) |
+| 5.3 | Look over 100 lines of training data with the session |
+| 5.6 | Go through the training program line by line with the session |
+| 6.5 | Create the Lichess bot account and token, and type the token in |
+| End of every stage | Review, and approve the push |
+| After 4.2, 4.6b, 4.11 and 4.16 | Approve a backup push, because stage 4 is days of work on one laptop |
+| Any time | Choose a licence. The GitHub repo is already public, and without one nobody may legally reuse the code |
+
+## 4. What keeps the laptop busy
+
+These are estimates. They assume about 25 seconds per game with 18 at once, or roughly 2,600 games an hour. **Replace them with measured numbers after task 3.3.**
+
+| Run | Rough time |
+|---|---|
+| Match, change is worth about +20 Elo | 1 hour |
+| Match, about +10 Elo | 2 hours |
+| Match, about +5 or 0 Elo | 6 hours |
+| Match, about +2.5 Elo (the hardest to tell apart) | 10 hours |
+| Match that reaches the 40,000 game limit | 15 hours |
+| `--fixed 2000` | 45 minutes |
+| `--anchor` with 400 games | 10 minutes |
+| **All of stage 4** (18 rows with a match each) | 2 to 5 days of running, best spread over nights |
+| Data: round 1, 2, 3 and later | 5, 10 and 17 hours |
+| One training run | Unknown. Read it from the first superbatch, times 40 |
+| Two-thread and four-thread matches | Same number of games, 2 and 4.5 times slower per game |
+| One tuning group | 8 hours |
+
+Mutation run times are also unknown until task 1.3. Write the measured time here if a part takes more than 10 minutes.
+
+**What can overlap.** The rule is one heavy job at a time, kept by the lock in section 5.
+
+- **During a match or a speed measurement, nothing else may run.** A busy CPU changes the result. Agents may read and write code, but not build or test it.
+- **During data generation or training, building and testing are fine.** Datagen searches a fixed number of positions, so a busy CPU makes it slower but cannot change its data. The 10-minute trial in 5.3 is the exception, because it measures speed.
+
+## 5. The team: two devs and QA
+
+### Who does what
+
+| Role | Does | Never does |
+|---|---|---|
+| **Lead**, the session the user talks to | Hands out tasks, runs matches and other long jobs, merges, ticks boxes, asks the user | Write engine code, or merge without a QA pass |
+| **Dev A** and **Dev B** | Build their tasks, tests first. Fix what QA finds | Touch a file the other dev is working on, or change `main` |
+| **QA** | Checks every task on its own, from the design and the commit | Fix problems, or commit anything |
+
+### Folders and branches
+
+| Folder | Used by | Has checked out |
+|---|---|---|
+| `~/chess_bro` | Lead | Always `main` |
+| `~/chess_bro-a` | Dev A | `a/<task>`, or `try/<name>` for a match |
+| `~/chess_bro-b` | Dev B | `b/<task>`, or `try/<name>` for a match |
+| `~/chess_bro-qa` | QA | The exact commit being checked, without a branch |
+
+The last three are Git worktrees, made once by the lead before 1.1: `git worktree add --detach ../chess_bro-a main`, and the same for the others. Each has its own `build/`. They share one Git config, so every commit has the user's name without any setup.
+
+### Starting and resuming agents
+
+- **Devs** are started once and keep their context from task to task. If one has to be replaced, the new one starts from the task, the LLD and what is in the worktree.
+- **QA is a new agent for every check**, including the second check of the same task. It gets the task, the commit hash and the LLD sections, plus the match log when a match is being checked. It never gets the dev's reasoning.
+- **A new lead session** finds its place from the ticked boxes here, `git branch`, `git worktree list`, and `docs/EXPERIMENTS.md`. It runs `git status` in every worktree, and reads any uncommitted work before doing anything that could change or remove it. Work that has not been merged counts as unchecked, so it goes to QA again.
+
+### Working side by side
+
+- **Two devs never edit the same file at once.** A file belongs to a dev from the start of their task until it is merged. The lead checks the "Files" lines before handing out a task. CMake finds source files by itself (1.1), so adding a file does not touch `CMakeLists.txt`.
+- **Agree the header first.** When a task uses something the other dev is still building, its interface is the one in the LLD, word for word. If it needs changing, both devs stop and tell the lead.
+- **A bug in the other dev's file** is reported to them, with a failing test if possible. Do not fix it yourself.
+- **Often only one dev is useful.** The tasks say so. Leaving a dev idle is better than inventing work or starting the next stage early.
+- Only the lead edits this file and `docs/EXPERIMENTS.md`.
+
+### One heavy job at a time
+
+A lock file makes this automatic. Everyone uses it for anything heavier than reading or editing:
+
+| Job | Command starts with |
+|---|---|
+| Builds, tests, sanitizers, mutation runs, data generation, training | `flock -n -s /tmp/chess_bro.lock` |
+| Matches, games against itself, speed measurements | `flock -x /tmp/chess_bro.lock` |
+
+The first kind can share the machine. The second waits until it is alone, and then keeps everyone else out. If a shared command is refused, a match is running: carry on reading and writing, and try later. Only the lead runs the second kind, one job at a time.
+
+### From task to `main`
+
+1. The dev rebases on `main`, runs the task check, and tells the lead the commit hash.
+2. The lead starts a new QA agent on that commit. It judges the work and not the story, so it is not told the dev's explanation.
+3. **Pass:** the lead merges with `git merge --ff-only`. If `main` has moved, the dev rebases first. The lead then looks at what moved, with `git diff --name-only <old base> main`, where the old base is `git merge-base main <the commit QA passed>`:
+   - **Only files under `docs/`**, such as ticked boxes: merge, with no second check.
+   - **Anything else:** QA repeats the build and tests on the new commit, and the reading only if there was a conflict.
+4. **Fail:** QA's report goes back to the same dev. They fix it, keep the task as one commit, and QA checks the new commit from the start.
+
+**A QA report** lists each problem with: what is wrong, the file and line, how to see it, and the LLD section or task line it breaks. Each is either **must fix** or **suggestion**. Only a "must fix" fails the check. QA may write a throwaway test to prove a problem and hand it over, but the dev commits it.
+
+### What QA checks
+
+**Always:**
+
+- The author is the user and there is no AI attribution. Only files the task names have changed, or the dev has said why not.
+- Every line of "Done when" is true, checked by QA and not taken from the dev's word.
+- The code matches the LLD section, read side by side.
+
+**Then, by kind of task:**
+
+| Kind | QA also |
+|---|---|
+| **Engine code** | Builds from scratch and reruns `unit` in `asan` and `release`, plus `threads` under `tsan` if threads are involved. Checks that **every** listed test exists and really tests what the list says. Looks for missing cases: edges, both colours, empty and full. Breaks the code by hand in two or three places to see tests fail |
+| **Rules of chess** (1.4 to 1.9, and any later change to those files) | All perft counts, including `slow` |
+| **Parts on the mutation list** | Reruns `tools/mutate.sh` when the part is finished, and judges every "harmless" comment |
+| **Speed-only or unused code** | The bench total is exactly the same as on `main` |
+| **Search change with a match** | Before: the `Bench: N` line is right, the minimax test still passes with `Features` off, and only one row has changed. After: the log row matches fastchess's output, with no broken games |
+| **Scripts** | Runs every failure case by hand, and reads the script for anything that could overwrite or delete work |
+| **Data and nets** | Reads 100 random lines, reruns `validate`, checks file sizes, and reruns the "matches the trainer" test |
+| **Closing a stage** | Goes through DESIGN.md's "Done when" for the stage, line by line |
+
+### When to stop and ask the user
+
+The lead stops the task and asks when:
+
+- the same task has failed QA **twice**;
+- a dev and QA read the design differently, or the design has a gap or mistake;
+- a foundation row fails its match (section 9);
+- perft is slower than the target, or round 1 of the net fails;
+- anything must be installed, pushed or typed in by the user.
+
+The other dev may carry on with work that does not depend on the answer.
+
+## 6. Stage 1: the rules of chess
+
+**Result:** a program that counts chess positions correctly and fast.
+
+### [ ] 1.1 Project skeleton and basic types
+
+- **Who:** Dev A. Everything waits for this, so Dev B has nothing to do yet.
+- **Builds:** all CMake targets and every preset except `tune`, with source files found by `file(GLOB ... CONFIGURE_DEPENDS)` so that later tasks need not edit `CMakeLists.txt`; `types.h`; a `main.cpp` that only prints a usage line.
+- **Files:** `CMakeLists.txt`, `CMakePresets.json`, `types.h`, `main.cpp`, `tests/test_main.cpp`, `tests/test_types.cpp`
+- **Tests first:** LLD 3. Also `toText` for a normal move, a promotion and "no move".
+- **Needs:** nothing
+- **Done when:** the task check passes; `mull`, `tsan` and `windows` also build; the Windows program starts from WSL.
+- **Commit:** `Add build setup and basic types`
+
+### [ ] 1.2 Attacks
+
+- **Who:** Dev A, alongside 1.3.
+- **Builds:** LLD 4.
+- **Files:** `attacks.h/.cpp`
+- **Tests first:** LLD 4, tests 1-4
+- **Needs:** 1.1
+- **Done when:** task check passes.
+- **Commit:** `Add attack tables`
+
+### [ ] 1.3 Mutation script
+
+- **Who:** Dev B, alongside 1.2. Write the script against the small `types` suite first, then finish on `attacks` once 1.2 is merged.
+- **Builds:** `tools/mutate.sh` and `mull.yml`, as in LLD 18. Proving this early, on a small part, avoids surprises later.
+- **Files:** `mull.yml`, `tools/mutate.sh`, changes to `tests/test_attacks.cpp`
+- **Tests first:** none, but check the script itself: temporarily delete one attacks test and see that a new survivor appears.
+- **Needs:** 1.1 to start, 1.2 to finish
+- **Done when:** `tools/mutate.sh attacks` runs only the `attacks` suite on only that part's files, an unknown part name gives an error, and every survivor is dealt with.
+- **Commit:** `Add mutation script and close gaps in attack tests`
+
+### [ ] 1.4 Position: board, FEN and attacked squares
+
+- **Who:** Dev A. Dev B finishes 1.3, then waits.
+- **Builds:** storage, fingerprint from scratch, FEN in and out, `attackersTo`, `isAttacked`, `inCheck`, `insufficientMaterial`, and the "can this pawn legally capture en passant?" check that FEN rule 7 needs.
+- **Files:** `position.h/.cpp`
+- **Tests first:** LLD 5 in this order: 1, 2, 4, 3, 12, then the FEN half of 8. Test 4 comes before 3 because FEN rule 5 needs `isAttacked`.
+- **Needs:** 1.2
+- **Done when:** task check passes.
+- **Commit:** `Add position, FEN and attack queries`
+
+### [ ] 1.5 Position: playing a move
+
+- **Who:** Dev A, alongside 1.6.
+- **Builds:** `play`, `playNull` and the fingerprint updates.
+- **Files:** `position.h/.cpp`
+- **Tests first:** LLD 5, tests 5, 6, 7, the rest of 8, 10, 11. After each `play`, compare the fingerprint with that of `fromFen(toFen())`, which is computed from scratch.
+- **Needs:** 1.4
+- **Done when:** task check passes. Test 9 waits for 1.7, because random games need a move generator.
+- **Commit:** `Add playing moves and the null move`
+
+### [ ] 1.6 Movegen
+
+- **Who:** Dev B, alongside 1.5.
+- **Builds:** `MoveList`, `generate`, `generateLegal`, `isNoisy`.
+- **Files:** `movegen.h/.cpp`
+- **Tests first:** LLD 6, tests 1-4. `generate` needs only the queries from 1.4. `generateLegal`, test 4 and the last cases of test 3 need `play`, so do them last.
+- **Needs:** 1.4 to start, 1.5 to finish
+- **Done when:** task check passes, and moves come out in the fixed order in LLD 6. Bench totals depend on that order.
+- **Commit:** `Add move generation`
+
+### [ ] 1.7 Random-game tests
+
+- **Who:** Dev A, alongside 1.8. Movegen bugs go to Dev B.
+- **Builds:** the random-game helper, and the tests that were waiting for it. Any bug they find is fixed here.
+- **Files:** `tests/random_games.h`, `tests/test_position.cpp`, `tests/test_movegen.cpp`
+- **Tests first:** LLD 5, test 9; LLD 6, tests 5 and 6
+- **Needs:** 1.5, 1.6
+- **Done when:** task check passes.
+- **Commit:** `Test position and movegen over random games`
+
+### [ ] 1.8 Perft
+
+- **Who:** Dev B, alongside 1.7. Position bugs go to Dev A.
+- **Builds:** `perft`, and `chess_bro perft N [fen]`, printing the count below each first move, then the total, time and speed.
+- **Files:** `movegen.h/.cpp`, `main.cpp`, `tests/test_perft.cpp` (its own file, so that 1.7 can use `test_movegen.cpp`)
+- **Tests first:** LLD 6, test 7 in suite `movegen`; test 8 in suite `perft`, with start position depth 6 in `slow`.
+- **Needs:** 1.5, 1.6
+- **Done when:** the task check passes and so does `ctest --test-dir build/release -R slow`.
+- **If a count is wrong:** compare the per-move counts with Stockfish's `go perft N`, follow the move that differs one level down, and repeat until the bad position is found. Add that position as a small test, then fix it.
+- **Commit:** `Add perft and check all reference counts`
+
+### [ ] 1.9 Close stage 1
+
+- **Who:** Dev A takes `position`, Dev B takes `movegen`, one commit each. The lead measures the speed.
+- **Does:** time `build/release/chess_bro perft 6` three times and take the median. Mutation runs on `position` and `movegen`. Build `windows` and run `perft 5` with it.
+- **Files:** tests only, plus comments beside harmless survivors
+- **Needs:** 1.3, 1.7, 1.8
+- **Done when:** speed is at least 10 million positions a second, or the user has decided what to do; all survivors are dealt with; DESIGN.md's "done when" for stage 1 holds.
+- **Commit:** `Close gaps in position tests` and `Close gaps in movegen tests`. The lead puts the measured speed in the message that ticks this box.
+- **User:** hears the speed, approves the push.
+
+## 7. Stage 2: an engine that plays
+
+**Result:** something you can play against in a chess app.
+
+The search is built in an order that keeps a safety net under it. Plain rules come first, then the comparison with minimax, and only then move ordering, which must not change any score.
+
+### [ ] 2.1 Evaluate
+
+- **Who:** Dev A, alongside 2.2.
+- **Builds:** LLD 7. **Files:** `evaluate.h/.cpp`
+- **Tests first:** LLD 7, tests 1-5
+- **Needs:** stage 1
+- **Done when:** task check passes. No mutation run, by design.
+- **Commit:** `Add hand-written evaluation`
+
+### [ ] 2.2 Time budget
+
+- **Who:** Dev B, alongside 2.1.
+- **Builds:** LLD 8. **Files:** `timebudget.h/.cpp`
+- **Tests first:** LLD 8, tests 1-5
+- **Needs:** 1.1
+- **Done when:** task check passes; `tools/mutate.sh timebudget` has every survivor dealt with.
+- **Commit:** `Add time budget`
+
+### [ ] 2.3 Search: fixed depth
+
+- **Who:** Dev A, alongside 2.7.
+- **Builds:** `Searcher`, `Frame`, the main loop, the search function with alpha-beta, mate and stalemate scores, the best line and the `MaxPly` guard. Only the `depth` limit works so far. At depth 0 it calls Evaluate directly. No `Table` or `Features` yet: both arrive in 4.2.
+- **Files:** `search.h/.cpp`
+- **Tests first:** LLD 9, tests 1, 2, 3, 4, 13
+- **Needs:** 2.1
+- **Done when:** task check passes.
+- **Commit:** `Add fixed-depth alpha-beta search`
+
+### [ ] 2.4 Search: quiescence and draws
+
+- **Who:** Dev A, alongside 2.7.
+- **Builds:** `quiesce`, and the repetition, 50-move and material checks.
+- **Files:** `search.h/.cpp`
+- **Tests first:** LLD 9, tests 5, 12, 6, 7, then **8**, the comparison with minimax. The minimax lives in the test file and shares no search code.
+- **Needs:** 2.3
+- **Done when:** task check passes. If test 8 fails, stop and find out why. Everything after this relies on it.
+- **Commit:** `Add quiescence and draw detection, checked against minimax`
+
+### [ ] 2.5 Search: limits and stopping
+
+- **Who:** Dev A, alongside 2.7.
+- **Builds:** the remaining `Limits`, the `stopped` flag, soft and hard time, and discarding unfinished depths.
+- **Files:** `search.h/.cpp`
+- **Tests first:** LLD 9, tests 9, 10, 11
+- **Needs:** 2.2, 2.4
+- **Done when:** task check passes.
+- **Commit:** `Add search limits and stopping`
+
+### [ ] 2.6 Simple move ordering
+
+- **Who:** Dev A, alongside 2.8.
+- **Builds:** "Simple move ordering" in LLD 9. The scoring function takes "the move to try first" as an input that may be "no move", and ignores it if it is not in the list. For now only the root passes one.
+- **Files:** `moveorder.h/.cpp`, `search.cpp`
+- **Tests first:** the LLD has no list for this, so: (1) captures come out in formula order; (2) a queen promotion counts its gain; (3) ties and quiet moves keep generated order; (4) the move to try first comes first, and one that is not in the list changes nothing; (5) at the root, that is the previous best move.
+- **Needs:** 2.5
+- **Done when:** task check passes with LLD 9 test 8 **unchanged**, and the position count for a depth 5 search of the start position is lower than before.
+- **Commit:** `Order captures and the previous best move first`
+
+### [ ] 2.7 UCI: commands that do not search
+
+- **Who:** Dev B, alongside 2.3 to 2.5.
+- **Builds:** `Output`, `Uci` with `uci`, `isready`, `ucinewgame`, `position`, `setoption`, `perft`, `d` and `quit`. `main.cpp` becomes the real entry point. CMake supplies the version.
+- **Files:** `uci.h/.cpp`, `main.cpp`, `CMakeLists.txt`
+- **Tests first:** LLD 10, tests 1, 2, 3, and the "unknown name" case of 8. The rest of 8 needs an option, and there are none until 4.2.
+- **Needs:** 2.1. `ucinewgame` only resets the position until 2.8 adds the search.
+- **Done when:** task check passes.
+- **Commit:** `Add UCI commands`
+
+### [ ] 2.8 UCI: searching
+
+- **Who:** Dev B, alongside 2.6.
+- **Builds:** `go` and `stop` on a second thread, `info` lines and mate text.
+- **Files:** `uci.h/.cpp`
+- **Tests first:** LLD 10, tests 4, 5, 6, 10, then 7. For test 7, keep the random numbers after `perft` and `go depth` small, or the test never ends.
+- **Needs:** 2.5, 2.7
+- **Done when:** task check passes, including `threads` under `tsan`.
+- **Commit:** `Run searches from UCI on their own thread`
+
+### [ ] 2.9 Mutation review of search and UCI
+
+- **Who:** Dev A takes `search` and `moveorder`, Dev B takes `uci` after 2.10. One commit each.
+- **Does:** mutation runs on `search`, `moveorder` and `uci`. These are reviews, so harmless survivors are expected.
+- **Files:** tests only
+- **Needs:** 2.6 for `search` and `moveorder`, 2.8 for `uci`
+- **Done when:** each survivor has been read, and real gaps have a test.
+- **Commit:** `Close gaps in search tests` and `Close gaps in UCI tests`
+
+### [ ] 2.10 Bench
+
+- **Who:** Dev B, alongside Dev A's half of 2.9.
+- **Builds:** "Bench" in LLD 10. **Files:** `bench.h/.cpp`, `uci.cpp`
+- **Tests first:** LLD 10, test 9
+- **Needs:** 2.6, 2.8
+- **Done when:** `build/release/chess_bro bench` twice, and once in `asan`, all give the same total.
+- **Commit:** `Add bench`, with the first `Bench: N` line
+
+### [ ] 2.11 Automatic checks of the whole engine
+
+- **Who:** The lead runs it. A problem goes to the dev who wrote that file.
+- **Does:** `fastchess --compliance build/release/chess_bro`, then 100 games of the engine against itself at `8+0.08`, 18 at once. Download the opening book named in LLD 11 to `build/` for this, so that the games differ. It is committed in 3.1.
+- **Files:** only fixes, each with a test that failed first
+- **Needs:** 2.9, 2.10
+- **Done when:** compliance passes; no game ends by illegal move, crash or time loss.
+- **Commit:** one per fix, or just tick this box with the next commit
+
+### [ ] 2.12 Close stage 2
+
+- **Who:** The lead and the user. Dev B fixes any Windows problem.
+- **Does:** build `windows`, and check its `bench` total equals the Linux one.
+- **Needs:** 2.11
+- **Done when:** the user has played a full game in a Windows chess app without trouble.
+- **Commit:** `Finish stage 2`
+- **User:** installs the app, adds `build/windows/chess_bro.exe`, plays, approves the push. If the app cannot open the WSL path, copy the `.exe` to a Windows folder.
+
+## 8. Stage 3: matches
+
+**Result:** one command that says whether a change made the engine stronger.
+
+### [ ] 3.1 Opening book
+
+- **Who:** Dev B, alongside 3.2.
+- **Builds:** `tools/8moves_v3.pgn.zip` from `https://github.com/official-stockfish/books` (0.8 MB, public domain).
+- **Needs:** stage 2
+- **Done when:** `python3 -m zipfile -t` accepts it and it holds 34,700 games.
+- **Commit:** `Add opening book`
+
+### [ ] 3.2 Match script
+
+- **Who:** Dev A. Once 3.1 is done, Dev B prepares the throwaway branches: a crashing engine, one that does not build, and one with the queen worth 100.
+- **Builds:** LLD 11, "Script" and "Results log".
+- **Files:** `tools/match.sh`, `docs/EXPERIMENTS.md` (heading and empty table)
+- **Tests first:** run these by hand and see each fail before writing the part that handles it: LLD 11, stage 3 check 3 (bad name, failed build, crashing engine); an uncommitted change gives a warning; `--anchor` without `--fixed` is refused; a second run reuses the build. For the crashing engine and failed build, use throwaway branches and delete them after.
+- **Needs:** 3.1 before the trial runs; the user has installed `stockfish`
+- **Done when:** all of those behave, and a `--fixed 20` run adds a correct row. Remove the trial rows before committing.
+- **Commit:** `Add match script and results log`
+
+### [ ] 3.3 Prove the script and close stage 3
+
+- **Who:** The lead runs it. No dev is needed unless something breaks.
+- **Does:** LLD 11, stage 3 checks 1 and 2, then the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first.
+- **Laptop:** about 1.5 hours
+- **Needs:** 3.2
+- **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; the Stockfish result is logged; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
+- **Commit:** `Record first match results`
+- **User:** approves the push.
+
+## 9. Stage 4: getting stronger
+
+**Result:** a much stronger engine, with a match behind every step.
+
+Every row of the LLD 13 table is one task, **in that order**, using the match recipe. Two things to know:
+
+- **Some rows are foundations.** Rows 1 (Table), 2 (zero-window), 4 (history) and 5 (exchange evaluation) are used by later rows. If one of them does not pass, it is almost certainly a bug. Look for it, then **stop and ask the user**. Do not go on without it. Any other failed row is simply left out, and later formulas that mention it drop that term.
+- **Row 1 gains less than you may expect.** A Table hit can end a node only when the window is zero wide, and that hardly ever happens before row 2. Until then, Table mainly helps by suggesting the first move.
+
+### [ ] 4.1 Table on its own
+
+- **Who:** Dev A, alongside 4.6a.
+- **Builds:** the `Table` class. Search does not use it yet.
+- **Files:** `table.h/.cpp`
+- **Tests first:** LLD 12, tests 1-6, then 9
+- **Needs:** stage 3
+- **Done when:** task check passes, `threads` is clean under `tsan`, the bench total is **unchanged**, and `tools/mutate.sh table` has every survivor dealt with.
+- **Commit:** `Add transposition table`, on `main`, no match
+
+### [ ] 4.6a Exchange evaluation on its own
+
+- **Who:** Dev B, alongside 4.1 and 4.2. It is exact logic that nothing uses yet, so it is the one part of this stage that is truly independent.
+- **Builds:** `seeAtLeast`, LLD 13, "Exchange evaluation".
+- **Files:** `moveorder.h/.cpp`, `tests/test_moveorder.cpp`
+- **Tests first:** LLD 13, test 1
+- **Needs:** stage 3
+- **Done when:** task check passes, the bench total is **unchanged**, and a mutation run on `moveorder` leaves no unexplained survivor in the exchange code.
+- **Commit:** `Add exchange evaluation`, on `main`, no match
+
+### [ ] 4.2 Row 1: Table in search
+
+- **Who:** Dev A. Dev B finishes 4.6a.
+- **Builds:** "Use in search" in LLD 12; `Features`; the `Hash` option; `hashfull`; `main` owning `Table`. The Table move goes in through the "move to try first" input from 2.6, so this task does **not** edit `moveorder`, which Dev B has in 4.6a. If that input turns out not to be enough, wait until 4.6a is merged.
+- **Files:** `search.h/.cpp`, `uci.h/.cpp`, `bench.h/.cpp`, `main.cpp`
+- **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8
+- **Needs:** 4.1
+- **Done when:** LLD 9 test 8 still passes with all `Features` off, and the match passes.
+- **Commit:** `Use the transposition table in search`
+
+### Rows 2 to 18
+
+**How two devs share this.** The rows are a chain, and nearly all of them edit `search.cpp`, so two rows are never *built* at once. The devs take turns instead:
+
+- While one dev's row is with QA or in its match, that code is frozen. The other dev reads the LLD for the next row and drafts it, starting from the frozen branch. They cannot build during the match.
+- Before drafting, they note the commit they start from: `git rev-parse HEAD`.
+- When the result is in, they commit the draft and move it to `main` with `git rebase --onto main <that commit>`. This is right whether the earlier row passed, failed or was changed after a failed check. A plain `git rebase main` is **not**: it would carry a failed row along.
+- Before building, `git log main..HEAD` must show only the draft's own commit. Then they build, test and hand over.
+- Only one row is ever waiting for a match.
+
+Each is one commit on its own branch, then the match recipe. Starting formulas are in LLD 13. All numbers go in `shortcuts.h`, which row 4 creates. From row 6 on, LLD 13 test 6 is part of the task check for every row.
+
+| Task | Dev | Row | Files besides `search.cpp` | Tests first | Needs | Commit |
+|---|---|---|---|---|---|---|
+| [ ] 4.3 | A | 2 Zero-window | | LLD 13, test 4 | 4.2 | `Add zero-window search` |
+| [ ] 4.4 | B | 3 Killers | `moveorder` | LLD 13, test 2, for the groups that exist so far | 4.3, 4.6a | `Try killer moves early` |
+| [ ] 4.5 | A | 4 History | `moveorder`, `shortcuts.h` | LLD 13, test 3; extend test 2 | 4.4 | `Order quiet moves by history` |
+| [ ] 4.6b | B | 5 Exchange evaluation | `moveorder` | Complete LLD 13, test 2; quiescence skips a losing capture | 4.5, 4.6a | `Use exchange evaluation in search` |
+| [ ] 4.7 | A | 6 Check extension | `shortcuts.h` | LLD 13, test 6 | 4.3 | `Extend checks` |
+| [ ] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
+| [ ] 4.9 | A | 8 Reverse futility | `shortcuts.h` | Condition function at and either side of its limit | 4.3 | `Add reverse futility pruning` |
+| [ ] 4.10 | B | 9 Null move | `shortcuts.h` | LLD 13, test 5, on the condition function; never twice in a row | 4.3 | `Add null move pruning` |
+| [ ] 4.11 | A | 10 Late move reduction | `shortcuts.h` | Reduced depth always between 1 and `depth - 1`, for every depth and move number | 4.5 | `Reduce late moves` |
+| [ ] 4.12 | B | 11 Late move pruning | `shortcuts.h` | Condition function; the first move is always searched | 4.5 | `Prune late quiet moves` |
+| [ ] 4.13 | A | 12 Futility | `shortcuts.h` | Condition function; never the first move | 4.3 | `Add futility pruning` |
+| [ ] 4.14 | B | 13 Exchange pruning | `shortcuts.h` | Condition function, quiet and noisy | 4.6b | `Prune losing exchanges` |
+| [ ] 4.15 | A | 14 Internal reduction | `shortcuts.h` | Condition function | 4.2 | `Reduce when no best move is known` |
+| [ ] 4.16 | B | 15 Improving | `shortcuts.h` | Condition function, including the first 2 plies and after a check, where there is no earlier value | 4.9, 4.12 | `Prune less when improving` |
+| [ ] 4.17 | A | 16 Continuation history | `moveorder` | LLD 13, test 3 for this table; skipped after a pass | 4.5 | `Add continuation history` |
+| [ ] 4.18 | B | 17 Singular extension | `shortcuts.h` | Condition function; the LLD 9 mate tests at depth 10, so that it really runs; test 6 | 4.2, 4.7 | `Extend singular moves` |
+| [ ] 4.19 | A | 18 Time by stability | `shortcuts.h` | Factor for changed, steady and in between; never above the hard limit | 4.2 | `Use more time when the best move changes` |
+
+The "condition function" is the small inline function in `shortcuts.h` that says whether a shortcut applies. These tests check that it is wired up correctly. Whether the numbers are good is a question for the match, so `shortcuts.h` gets no mutation run.
+
+**Laptop:** a match per row, 1 to 15 hours each. Overnight is ideal.
+
+**Backup points:** after 4.2, 4.6b, 4.11 and 4.16 are logged, the lead asks the user to approve a push of `main`. If the user says no, carry on without pushing.
+
+If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use whichever of rows 8 and 11 survived, and skip the task if neither did. For 4.18, if row 6 failed, keep its length limit anyway.
+
+### [ ] 4.20 Second chances
+
+- **Who:** The dev who wrote the row.
+- **Does:** retry each failed row once, with one changed number or a fix, using the match recipe.
+- **Needs:** 4.3 to 4.19
+- **Done when:** every failed row has had one retry, and the results are logged.
+- **Commit:** as for the row itself
+
+### [ ] 4.21 Close stage 4
+
+- **Who:** Dev A takes `search`, Dev B takes `moveorder` and `table`. The lead runs the rest.
+- **Does:** mutation runs on `search`, `moveorder` and `table`; `unit` in `asan`; `threads` in `tsan`; compliance; `slow`; the `windows` build with the same bench total; 400 games against Stockfish.
+- **Laptop:** under an hour, plus the mutation runs
+- **Needs:** 4.20
+- **Done when:** all clean, and the Stockfish result is logged.
+- **Commit:** `Finish stage 4`
+- **User:** approves the push.
+
+## 10. Stage 5: the net
+
+**Result:** a net trained on the engine's own games replaces the hand-written evaluation.
+
+Datagen and the net maths share no files, so the two devs work side by side until 5.6. If 5.4 is late, it can be finished while round 1 is being generated.
+
+### [ ] 5.1 Install the training tools (user, with the session's help)
+
+- **Who:** The user and the lead.
+1. Rust, inside WSL, from the official installer at https://rustup.rs. Bullet needs 1.87 or newer.
+2. NVIDIA's CUDA toolkit for **WSL-Ubuntu**, from https://developer.nvidia.com/cuda-downloads, package `cuda-toolkit-13-3`. **Do not use Ubuntu's own `nvidia-cuda-toolkit`.** It is version 12.4, and the RTX 5060 needs 12.8 or newer. Do not install a Linux graphics driver: WSL uses the Windows one.
+3. Add `export CUDA_PATH=/usr/local/cuda` to `~/.profile`, and open a new terminal.
+4. The LLD 15 "Set up, once" command for `bullet-utils`.
+
+- **Needs:** nothing, so it can be done early
+- **Done when:** `cargo --version`, `$CUDA_PATH/bin/nvcc --version`, `nvidia-smi` and `bullet-utils help` all work.
+- **Commit:** `Record training tool versions`, updating DESIGN.md section 9
+
+### [ ] 5.2 Datagen
+
+- **Who:** Dev B, alongside 5.4.
+- **Builds:** the `datagen` command, LLD 15.
+- **Files:** `datagen.h/.cpp`, `uci.cpp`
+- **Tests first:** LLD 15, tests 2, 3, 4, 5, 1, 6. The ending rules are a pure function over a list of scores, so they come first.
+- **Needs:** stage 4
+- **Done when:** task check passes with an unchanged bench total; mutation run on `datagen` reviewed.
+- **Commit:** `Add self-play data generation`
+
+### [ ] 5.3 Data scripts and trial run
+
+- **Who:** Dev B. The lead runs the trial.
+- **Builds:** `tools/datagen.sh` and `tools/prepare.sh`, LLD 15.
+- **Careful:** `bullet-utils` prints a message but still reports success when lines are bad. `prepare.sh` must therefore stop if `convert` prints `error parsing`, or if `validate` does not print `No invalid positions!`.
+- **Tests first:** a file with one broken line makes `prepare.sh` fail; an existing round is never overwritten.
+- **Laptop:** 10 minutes
+- **Needs:** 5.1, 5.2
+- **Done when:** a 10-minute run into `data/r0/` goes through `prepare.sh`; the measured positions per hour replaces the estimate in section 4; the user and session have looked over 100 random lines, and the wins, draws and losses are plausible.
+- **Commit:** `Add data generation scripts`
+
+### [ ] 5.4 Net maths
+
+- **Who:** Dev A, alongside 5.2.
+- **Builds:** `Network`, `refresh`, `update`, `evaluate` with plain and AVX2 versions. No embedded net yet, and Search does not use any of it.
+- **Files:** `nnue.h/.cpp`
+- **Tests first:** LLD 14, tests 1-4, with invented nets
+- **Needs:** stage 4
+- **Done when:** task check passes with an unchanged bench total; `tools/mutate.sh nnue` has every survivor dealt with; `windows` builds.
+- **Commit:** `Add net evaluation maths`
+
+### [ ] 5.5 Training program
+
+- **Who:** Dev A. Write it alongside 5.3, then check it once the trial data exists.
+- **Builds:** `tools/train/`, LLD 15, "Training program".
+- **Files:** `tools/train/Cargo.toml`, `Cargo.lock`, `src/main.rs`; add `tools/train/target/` to `.gitignore`
+- **Check:** a trial with 1 superbatch on `data/r0/` produces a `quantised.bin` of exactly 197,440 bytes and prints 10 reference scores. Put the superbatch count back to 40 afterwards.
+- **Needs:** 5.1 to start, 5.3 to finish
+- **Done when:** the check passes, and the time for one superbatch, times 40, is in section 4.
+- **Commit:** `Add training program`
+
+### [ ] 5.6 Round 1: data and training
+
+- **Who:** The lead runs it. No dev is needed.
+- **Does:** LLD 15, steps 1 to 6 for round 1.
+- **User:** walks through `main.rs` with the session first.
+- **Laptop:** about 5 hours for data, then the training run
+- **Needs:** 5.3, 5.5
+- **Done when:** `prepare.sh` reports no errors, the training loss falls and levels off, and the last checkpoint exists.
+- **Commit:** none. Data and checkpoints stay out of Git.
+
+### [ ] 5.7 Embed the net and switch to it
+
+- **Who:** Dev A only. It touches most of the engine.
+- **Builds:** `net_data.cpp`, one `Accumulator` per half-move in `Searcher`, and Search calling the net. Deletes `evaluate.h/.cpp` and `tests/test_evaluate.cpp`.
+- **Files:** `net_data.cpp`, `nets/net.bin`, `nets/reference.txt`, `search.h/.cpp`, `uci.cpp` (`d` shows the net's score), `CMakeLists.txt`, `mull.yml` (drop the `evaluate.cpp` line), `tests/test_search.cpp` (the minimax in LLD 9 test 8 must now use the net too)
+- **Tests first:** LLD 14, test 7 **first of all**, then 5, 6, and 3 again with the real net.
+- **Needs:** 5.4, 5.6
+- **Done when:** the task check passes in `asan`, `release` and `windows`, a net file of the wrong size stops the build, and the branch `try/net-1` wins its match.
+- **If it loses:** follow "If a net loses" in LLD 15, in that order. If round 1 still fails, stop and talk to the user about public Leela data.
+- **Commit:** `Replace the hand-written evaluation with the first net`
+
+### [ ] 5.8 Refit two rules to the net's scale
+
+- **Who:** Dev B only.
+- **Does:** the numbers in rules 8 and 12 were chosen for the old evaluation. Take 10,000 positions from round 1, and score each with the old and new programs through `position fen` and `d`. Divide the average size of the new scores by that of the old. Multiply the centipawn numbers in rules 8 and 12 by the result, in one change. Rule 13 stays, because it counts only material. Delete round 1's text files after this task, not before.
+- **Files:** `shortcuts.h`
+- **Needs:** 5.7
+- **Done when:** the match is logged. If it fails, keep the old numbers. Stage 6 tuning will visit them again.
+- **Commit:** `Scale pruning margins to the net`
+
+### [ ] 5.9 Further rounds
+
+- **Who:** The lead runs the long jobs. Dev B makes the branch for each net.
+Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" table:
+
+1. `tools/datagen.sh N POSITIONS`, then `tools/prepare.sh N`. **10 to 17 hours.**
+2. Train on the files the table names.
+3. On branch `try/net-N`, replace `nets/net.bin` and `nets/reference.txt`. LLD 14 tests 5 and 7 must pass.
+4. Match recipe. After a pass, delete the text files of that round.
+
+- **Needs:** 5.8
+- **Done when:** two rounds in a row have failed to gain.
+- **Commit, per winning round:** `Add net from round N`
+
+### [ ] 5.10 Close stage 5
+
+- **Who:** As 4.21, with Dev A also taking `nnue`.
+- **Does:** the same list as 4.21, with a mutation run on `nnue` in place of `table`. Add a match of the current version against the last commit before 5.7.
+- **Needs:** 5.9
+- **Done when:** all clean, and the net beats the hand-written evaluation clearly.
+- **Commit:** `Finish stage 5`
+- **User:** approves the push.
+
+## 11. Stage 6: more threads, tuning, Lichess
+
+### [ ] 6.1 Lazy SMP
+
+- **Who:** Dev A, alongside the start of 6.3.
+- **Builds:** `ParallelSearch`, the `Threads` option, atomic position counters. LLD 16.
+- **Files:** `search.h/.cpp`, `uci.h/.cpp`, `bench.cpp` (always one thread, whatever `Threads` says)
+- **Tests first:** LLD 16, tests 1-4
+- **Needs:** stage 5
+- **Done when:** the bench total is unchanged; the whole `threads` suite is clean under `tsan`; `search` and `uci` survivors reviewed.
+- **Commit:** `Add multi-threaded search`, on branch `try/smp`. It cannot affect one-thread play, so 6.2 is its match.
+
+### [ ] 6.2 Prove the threads help
+
+- **Who:** The lead.
+- **Does:** `tools/match.sh --threads 2:1 try/smp try/smp`, then the same with `--threads 4:1`.
+- **Laptop:** 1 to 3 hours each if the gain is large, as expected
+- **Needs:** 6.1
+- **Done when:** both pass and the branch is merged.
+- **Commit:** `Log match: threads passed`
+
+### [ ] 6.3 Tuning build
+
+- **Who:** Dev B, alongside 6.1 for `shortcuts.h` and CMake. Leave `uci.cpp` until 6.2 is merged, because 6.1 is using it.
+- **Builds:** the number list in `shortcuts.h` as one macro, and the `tune` preset. LLD 17. The late move reduction table must be rebuilt when one of its numbers changes.
+- **Files:** `shortcuts.h`, `CMakePresets.json`, `CMakeLists.txt`, `uci.cpp`
+- **Tests first:** in the `tune` build, each number appears as an option, setting one changes the search, and out-of-range values are refused.
+- **Needs:** stage 5 to start, 6.2 to finish
+- **Done when:** the bench total is unchanged in both `release` and `tune`.
+- **Commit:** `Make search numbers tunable`
+
+### [ ] 6.4 Tuning rounds
+
+- **Who:** The lead runs the tuner. Dev B commits the values.
+Set up weather-factory outside the repo, at the commit in LLD 17. Then, for each group:
+
+1. Choose up to 12 related numbers. Suggested groups: pruning margins (rules 8, 12, 13); reductions and null move (9, 10, 11, 14); history and singular (4, 16, 17); time (18 and LLD 8).
+2. Run about 20,000 games. **About 8 hours.**
+3. Put the new values in one commit and use the match recipe.
+
+The numbers in LLD 8 live in `timebudget.cpp`, so the tuner cannot reach them until they join the list. Do that only if this group is reached.
+
+- **Needs:** 6.3
+- **Done when:** each group has been tried once.
+- **Commit, per winning group:** `Tune <group> numbers`
+
+### [ ] 6.5 Lichess bot (optional)
+
+- **Who:** The user and the lead.
+- **Does:** LLD 17, "Lichess bot", outside the repo.
+- **User:** creates the account and token, types the token in, and decides when the bot is online.
+- **Needs:** 6.2
+- **Done when:** the bot has finished one rated or casual game.
+- **Commit:** none
+
+### [ ] 6.6 Close the project
+
+- **Who:** As 4.21, with both devs sharing the mutation runs.
+- **Does:** the same list as 4.21, plus mutation runs on every part that needs every survivor investigated. Play 400 games against Stockfish with one thread.
+- **Needs:** 6.4
+- **Done when:** DESIGN.md section 1, "The finished project can", is true line by line, and step 4 there is marked done.
+- **Commit:** `Finish stage 6`
+- **User:** final review, and approves the push.

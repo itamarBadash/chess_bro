@@ -43,8 +43,8 @@ There is no fixed strength target. Success is steady, measured improvement.
 |---|---|---|
 | 1. High-level design | `docs/DESIGN.md` (this file) | Done |
 | 2. Low-level design, for the whole project | `docs/LOW_LEVEL_DESIGN.md` | Done |
-| 3. Implementation plan | `docs/IMPLEMENTATION_PLAN.md` | **Next** |
-| 4. Implementation | Code and tests | After step 3 |
+| 3. Implementation plan | `docs/IMPLEMENTATION_PLAN.md` | Done |
+| 4. Implementation | Code and tests | **Next** |
 
 **Rules for every session**
 
@@ -54,6 +54,7 @@ There is no fixed strength target. Success is steady, measured improvement.
 4. **Changing a decision.** Decisions here are settled. If one proves wrong, raise it with the user, then update this file in the same commit as the change.
 5. **Explanations.** The user knows C++ but not Rust, and prefers plain language. Walk them through any Rust, such as the training config.
 6. **During implementation:** write the failing test first, and build one stage at a time.
+7. **Who implements:** two dev agents build, and a separate QA agent checks their work. Nothing reaches `main` until QA passes it. Section 5 of `docs/IMPLEMENTATION_PLAN.md` says how.
 
 ## 3. How the engine works, in brief
 
@@ -347,7 +348,7 @@ A fixed set of positions at a fixed depth, with a freshly cleared Table. It prin
 | Race and memory checks | ThreadSanitizer, AddressSanitizer, UBSan |
 | Matches | fastchess 1.8.3-alpha, in `~/.local/bin` |
 | Windows `.exe` | MinGW-w64 cross-compiler (posix threads), linked statically |
-| Net training (stage 5, not installed yet) | Bullet at a pinned commit, Rust, CUDA toolkit |
+| Net training (stage 5, not installed yet) | Bullet at a pinned commit, Rust, NVIDIA's own CUDA toolkit 12.8 or newer (Ubuntu's 12.4 package is too old for the RTX 5060) |
 | Machine | 20 cores without hyper-threading, 32 GB RAM, RTX 5060 laptop GPU with 8 GB |
 
 Ubuntu packages: `clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix`. Mull comes from its GitHub release (`mull` and `mull-21`). The commands carry a version suffix: `clang++-21`, `mull-runner-21`.
