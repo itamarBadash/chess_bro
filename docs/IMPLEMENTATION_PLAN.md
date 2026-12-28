@@ -301,7 +301,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** task check passes, and moves come out in the fixed order in LLD 6. Bench totals depend on that order.
 - **Commit:** `Add move generation`
 
-### [ ] 1.7 Random-game tests
+### [x] 1.7 Random-game tests
 
 - **Who:** Dev A, alongside 1.8. Movegen bugs go to Dev B.
 - **Builds:** the random-game helper, and the tests that were waiting for it. Any bug they find is fixed here.
