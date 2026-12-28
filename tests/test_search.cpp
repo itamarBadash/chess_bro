@@ -271,6 +271,28 @@ TEST_CASE("position count and deepest half-move, worked out by hand") {
     CHECK(outcome.result.score == 65);  // pawn 105, king on b2 -10, king on e5 30
 }
 
+TEST_CASE("exact position counts in tiny searches") {
+    // Each total was checked move by move. If a change is meant to alter them, work out the new ones.
+    const struct { std::string fen; std::vector<std::uint64_t> totals; } cases[] = {
+        // Kg1 and Kh2 are worth the same, so Kh2 ends as soon as Black's stand-pat score equals beta.
+        // g2g1q is not tried.
+        {"7k/8/8/8/8/5b2/P5p1/7K w - - 0 1", {3}},
+        // Ng6, then Nf7+ with its first answer Kc7, which equals beta and so ends the node, then Ka7.
+        {"K2k3N/8/8/3p4/8/8/1r6/8 w - - 0 1", {5}},
+        // The count goes on from depth to depth: 3, then 7 more, then 25 more. Kg8 is the best move at depth 2, but at
+        // depth 3 it gets no special place after a5a6.
+        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {3, 10, 35}},
+        // Kxe2 is the best move at depth 1. In quiescence after d6d7, d7d8q still comes before it.
+        {"8/8/3P4/8/8/8/4p1k1/4K3 w - - 0 1", {4, 30}},
+    };
+    for (const auto& [fen, totals] : cases) {
+        CAPTURE(fen);
+        const Outcome outcome = searchTo(int(totals.size()), fromFen(fen));
+        REQUIRE(outcome.infos.size() == totals.size());
+        for (std::size_t i = 0; i < totals.size(); ++i) CHECK(outcome.infos[i].nodes == totals[i]);
+    }
+}
+
 TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
     const Position first = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
     const Position second = Position::start();
@@ -511,6 +533,7 @@ TEST_CASE("with several limits, the first one reached wins") {
     limits.timeMs[White] = farAway;
     limits.moveTimeMs = 1000;
     CHECK(searchWith(*searcher, Position::start(), limits).result.depth == 1);
+    CHECK(searchWith(*searcher, fromFen(ManyQueens), limits).result.nodes == 2048);  // the hard limit too
     limits.timeMs[White] = 1000;
     limits.moveTimeMs = farAway;
     CHECK(searchWith(*searcher, Position::start(), limits).result.depth == 1);

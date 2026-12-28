@@ -30,7 +30,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
                            const std::atomic<bool>& stop, const InfoCallback& onInfo) {
     keys = std::move(earlierKeys);
     rootIndex = int(keys.size());
-    keys.resize(keys.size() + MaxPly + 1);
+    keys.resize(keys.size() + MaxPly + 1);  // no line gets long enough to test the size before task 4.2
     nodes = 0;
     nodeLimit = limits.nodes > 0 ? limits.nodes : std::numeric_limits<std::uint64_t>::max();
     selDepth = 0;
@@ -53,7 +53,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
         rootBest = frame.line[0];
         result = {rootBest, score, depth, nodes};
         onInfo({depth, selDepth, score, nodes, elapsedMs(), 0, {frame.line, frame.line + frame.lineLength}});
-        if (elapsedMs() >= budget.softMs) break;
+        if (elapsedMs() >= budget.softMs) break;  // no test can hit the exact millisecond where ">" differs
     }
     result.nodes = nodes;
     return result;
@@ -70,6 +70,7 @@ void Searcher::enterNode(const Position& pos, int ply) {
     frames[ply].lineLength = 0;
     keys[rootIndex + ply] = pos.key();
     if (nodes >= nodeLimit) stopped = true;
+    // ">" differs only in one exact millisecond, as for the soft limit.
     if (nodes % 2048 == 0 && (*stopRequest || elapsedMs() >= hardMs)) stopped = true;
 }
 
@@ -103,7 +104,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     enterNode(pos, ply);
     if (stopped) return 0;
     if (ply > 0 && isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);
+    if (ply >= MaxPly) return evaluate(pos);  // out of reach until extensions: the depth limit is MaxPly - 1
 
     MoveList moves;
     generate(pos, Gen::All, moves);
@@ -116,6 +117,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (!next.play(m)) continue;
         const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
         if (stopped) return 0;
+        // "<" would change nothing in the next two tests. A score equal to `best` never beats `alpha`. One equal to
+        // `alpha` leaves it as it was, and the parent does not use this node's best line.
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;
@@ -133,7 +136,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
     if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);
+    if (ply >= MaxPly) return evaluate(pos);  // tested in task 4.2: no line gets this long without Table
 
     const bool inCheck = pos.inCheck();
     int best = -Infinite;
@@ -153,6 +156,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
         if (!next.play(m)) continue;
         const int score = -quiesce(next, -beta, -alpha, ply + 1);
         if (stopped) return 0;
+        // "<" would change nothing in the next two tests, as in search().
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;

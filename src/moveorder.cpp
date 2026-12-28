@@ -20,7 +20,7 @@ int noisyScore(const Position& pos, Move m) {
 }  // namespace
 
 void scoreMoves(const Position& pos, const MoveList& moves, Move first, int (&scores)[256]) {
-    for (int i = 0; i < moves.size; ++i) {
+    for (int i = 0; i < moves.size; ++i) {  // "<=" would only fill one more score, which nothing reads
         const Move m = moves.moves[i];
         scores[i] = m == first ? FirstScore : isNoisy(pos, m) ? noisyScore(pos, m) : 0;
     }

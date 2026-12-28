@@ -48,6 +48,12 @@ TEST_CASE("captures: most valuable piece taken first, then least valuable piece 
 }
 
 
+TEST_CASE("a bishop is worth exactly as much as a knight") {
+    // Pawn takes knight, knight takes bishop, queen takes knight: only the taking piece decides.
+    const Position pos = fromFen("7k/8/8/3n2b1/4P3/5N2/8/K2Q4 w - - 0 1");
+    CHECK(toText(pickAll(pos, generated(pos, Gen::Noisy))) == "e4d5 f3g5 d1d5");
+}
+
 TEST_CASE("a promotion counts what the new piece gains over the pawn") {
     // Gains: queen 800, rook 400, bishop and knight 200. So b7b8q is worth less than taking a queen.
     const Position pos = fromFen("r7/1P6/7k/3q4/8/8/8/K2Q4 w - - 0 1");
