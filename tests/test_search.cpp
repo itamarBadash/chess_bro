@@ -191,13 +191,17 @@ TEST_CASE("a position from before the root must occur twice to make a draw") {
 
 TEST_CASE("a very deep limit never goes past MaxPly") {
     // Locked pawns leave g1 and h1 to the white king and the back rank to the black one, so every line soon repeats.
-    const Outcome outcome = searchTo(1000, fromFen("k7/1p1p1p1p/1P1P1P1P/8/8/p1p1p1p1/P1P1P1P1/5BK1 b - - 0 1"));
-    CHECK(outcome.result.depth == MaxPly - 1);
-    CHECK(outcome.infos.size() == MaxPly - 1);
-    CHECK(outcome.infos.back().selDepth > 10);
-    for (const SearchInfo& info : outcome.infos) {
-        CHECK(info.selDepth <= MaxPly);
-        CHECK(info.line.size() <= MaxPly);
+    const Position pos = fromFen("k7/1p1p1p1p/1P1P1P1P/8/8/p1p1p1p1/P1P1P1P1/5BK1 b - - 0 1");
+    for (const int depth : {1000, 0}) {  // 0 is no limit
+        CAPTURE(depth);
+        const Outcome outcome = searchTo(depth, pos);
+        CHECK(outcome.result.depth == MaxPly - 1);
+        REQUIRE(outcome.infos.size() == MaxPly - 1);
+        CHECK(outcome.infos.back().selDepth > 10);
+        for (const SearchInfo& info : outcome.infos) {
+            CHECK(info.selDepth <= MaxPly);
+            CHECK(info.line.size() <= MaxPly);
+        }
     }
 }
 
@@ -279,6 +283,8 @@ TEST_CASE("exact position counts in tiny searches") {
         {"7k/8/8/8/8/5b2/P5p1/7K w - - 0 1", {3}},
         // Ng6, then Nf7+ with its first answer Kc7, which equals beta and so ends the node, then Ka7.
         {"K2k3N/8/8/3p4/8/8/1r6/8 w - - 0 1", {5}},
+        // After Kg1, Bxd7 is worth 245. That raises alpha, so Rxb6 ends at once, and Nxb6 is not tried.
+        {"6R1/3N4/1P5r/1b6/8/5k2/7K/8 w - - 0 1", {4}},
         // The count goes on from depth to depth: 3, then 7 more, then 25 more. Kg8 is the best move at depth 2, but at
         // depth 3 it gets no special place after a5a6.
         {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {3, 10, 35}},
@@ -523,6 +529,19 @@ TEST_CASE("the game clock of the side to move") {
         theirs.timeMs[opposite(us)] = 1;
         theirs.incMs[opposite(us)] = 1;
         CHECK(searchWith(*searcher, start, theirs).result.depth == 2);
+
+        // Both clocks set, as in a game. Only ours counts, whichever is larger.
+        Limits oursSmaller = pastSoft;
+        oursSmaller.timeMs[opposite(us)] = 100 * clock;
+        oursSmaller.incMs[opposite(us)] = 1'000'000'000;
+        CHECK(searchWith(*searcher, start, oursSmaller).result.depth == 1);
+        Limits oursLarger = pastSoft;
+        oursLarger.timeMs[us] = 100 * clock;
+        oursLarger.timeMs[opposite(us)] = clock;
+        CHECK(searchWith(*searcher, start, oursLarger).result.depth == 2);
+        Limits ourIncrement = withIncrement;
+        ourIncrement.timeMs[opposite(us)] = clock;
+        CHECK(searchWith(*searcher, start, ourIncrement).result.depth == 2);
     }
 }
 

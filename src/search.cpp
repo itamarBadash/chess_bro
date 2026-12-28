@@ -118,7 +118,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
         if (stopped) return 0;
         // "<" would change nothing in the next two tests. A score equal to `best` never beats `alpha`. One equal to
-        // `alpha` leaves it as it was, and the parent does not use this node's best line.
+        // `alpha` leaves it as it was. The parent may then copy this line, but it ends at `beta`, so its own line is
+        // not used.
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;
