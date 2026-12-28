@@ -49,7 +49,16 @@ TEST_CASE("1 <= soft <= hard <= the clock without its margin") {
     });
 }
 
-TEST_CASE("no move may use more than half the clock, however large the increment") {
+TEST_CASE("each step multiplies first and then rounds down") {
+    // 60020 / 25 = 2400, + 1002 * 3 / 4 = 751, makes 3151. 3151 * 3 / 5 = 1890, 3151 * 5 / 2 = 7877.
+    CHECK(text(timeBudget(60050, 1002, 0)) == "soft 1890, hard 7877");
+    // 60004 usable, for one move. 60004 * 3 / 5 = 36002, 60004 * 9 / 10 = 54003.
+    CHECK(text(timeBudget(60034, 0, 1)) == "soft 36002, hard 54003");
+    // 1001 usable, and half of that is the limit for both.
+    CHECK(text(timeBudget(1031, 10000, 0)) == "soft 500, hard 500");
+}
+
+TEST_CASE("no move may use more than half the clock, unless it is the last before new time") {
     CHECK(text(timeBudget(60030, 1000, 5)) == "soft 7650, hard 30000");  // 60000 / 5 + 750 = 12750, times 5/2 is more
     CHECK(text(timeBudget(1030, 10000, 0)) == "soft 500, hard 500");     // here soft is held back too
 }
