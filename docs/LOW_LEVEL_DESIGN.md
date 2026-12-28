@@ -79,7 +79,7 @@ Common settings: C++20, extensions off, `-march=x86-64-v3`, `-Wall -Wextra -Wsha
 | `release` | `clang++-21` | `-O3`, link-time optimisation, asserts off |
 | `asan` | `clang++-21` | `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` |
 | `tsan` | `clang++-21` | `-O1 -g -fsanitize=thread` |
-| `mull` | `clang++-21` | `-O0 -g -grecord-command-line -fprofile-instr-generate -fcoverage-mapping -fpass-plugin=/usr/lib/mull-ir-frontend-21` |
+| `mull` | `clang++-21` | `-O0 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-21` |
 | `windows` | `x86_64-w64-mingw32-g++-posix` | `CMAKE_SYSTEM_NAME=Windows`, `-O3`, link-time optimisation, asserts off, linked with `-static`, compiled with `-Wa,-muse-unaligned-vector-move` |
 | `tune` [S6] | `clang++-21` | As `release`, plus `CHESS_BRO_TUNE` |
 
@@ -1035,10 +1035,11 @@ excludePaths:
   - src/main\.cpp
 ```
 
-`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache --include-not-covered build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config and points `MULL_CONFIG` to it.
+`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config and points `MULL_CONFIG` to it.
 
-- `--include-not-covered`: without it, code that no test runs is silently skipped. "Not Covered" counts as a survivor.
 - `--no-cache`: without it, old results are reused even after the tests change.
+- The `mull` build has no coverage data on purpose. With it, Mull skips code it thinks no test runs, and it is sometimes wrong. Without it, every mutant is run, and code that no test runs shows up as survivors.
+- Mull makes no mutants for an inline header function that nothing calls, so QA checks by eye that each one has a test.
 
 | Part | Investigate every survivor | Review only |
 |---|---|---|

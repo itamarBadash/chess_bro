@@ -37,7 +37,7 @@
       "name": "mull",
       "inherits": "clang",
       "cacheVariables": {
-        "CMAKE_CXX_FLAGS": "-O0 -g -grecord-command-line -fprofile-instr-generate -fcoverage-mapping -fpass-plugin=/usr/lib/mull-ir-frontend-21"
+        "CMAKE_CXX_FLAGS": "-O0 -g -grecord-command-line -fpass-plugin=/usr/lib/mull-ir-frontend-21"
       }
     },
     {
