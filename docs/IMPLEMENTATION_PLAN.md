@@ -251,7 +251,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** the task check passes; `mull`, `tsan` and `windows` also build; the Windows program starts from WSL.
 - **Commit:** `Add build setup and basic types`
 
-### [ ] 1.2 Attacks
+### [x] 1.2 Attacks
 
 - **Who:** Dev A, alongside 1.3.
 - **Builds:** LLD 4.
