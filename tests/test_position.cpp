@@ -450,6 +450,34 @@ TEST_CASE("FEN rule 7: en passant") {
         CHECK(problemWith(std::string("4k3/8/8/8/PPPPPPPP/8/8/4K3 b - ") + text + " 0 1") == rule);
     }
 
+    // Files just outside the board. Counting squares on from h or back from a leads to a square on another rank, and
+    // here that one has the right pawn in front of it.
+    CHECK(problemWith("4k3/8/p7/8/8/8/8/4K3 w - i6 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/7p/8/8/4K3 w - `6 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/P7/8/8/8/4K3 b - i3 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/7P/8/4K3 b - `3 0 1") == rule);
+    // Only the rank is wrong: the pawn and the empty squares are where they should be, as far as they are on the board.
+    // Not here: rank 2 for White and 7 for Black. Their pawn would be on rank 1 or 8, which rule 3 forbids.
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 w - a0 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 w - a1 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/p7/4K3 w - a3 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/p7/8/4K3 w - a4 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/p7/8/8/4K3 w - a5 0 1") == rule);
+    CHECK(problemWith("4k3/8/p7/8/8/8/8/4K3 w - a7 0 1") == rule);
+    CHECK(problemWith("4k3/p7/8/8/8/8/8/4K3 w - a8 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 w - a9 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 b - a0 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/P7/4K3 b - a1 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/P7/8/4K3 b - a2 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/P7/8/8/8/4K3 b - a4 0 1") == rule);
+    CHECK(problemWith("4k3/8/P7/8/8/8/8/4K3 b - a5 0 1") == rule);
+    CHECK(problemWith("4k3/P7/8/8/8/8/8/4K3 b - a6 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 b - a8 0 1") == rule);
+    CHECK(problemWith("4k3/8/8/8/8/8/8/4K3 b - a9 0 1") == rule);
+    // One character, at the end of a text that goes on: the 6 is not part of the FEN.
+    const std::string_view longer = "4k3/8/8/pppppppp/8/8/8/4K3 w - e6";
+    CHECK(problemWith(longer.substr(0, longer.size() - 1)) == rule);
+
     // White to move, d6. The square itself is taken, the pawn is missing or wrong, the square behind is taken.
     CHECK(problemWith("4k3/8/3n4/3pP3/8/8/8/4K3 w - d6 0 1") == rule);
     CHECK(problemWith("4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1") == rule);
@@ -552,6 +580,28 @@ TEST_CASE("too little material") {
         CHECK(fromFen(std::string(board) + " w - - 0 1").insufficientMaterial() == draw);
         CHECK(fromFen(std::string(board) + " b - - 0 1").insufficientMaterial() == draw);
     }
+}
+
+TEST_CASE("one bishop each is a draw only on the same colour of square, for every pair of squares") {
+    auto isDark = [](Square s) { return (fileOf(s) + rankOf(s)) % 2 == 0; };  // a1 is dark
+    for (Square white = 0; white < 64; ++white)
+        for (Square black = 0; black < 64; ++black) {
+            if (white == black) continue;
+            // Kings on ranks 1 and 8. White is to move, so its bishop must not attack the black king: that one stands
+            // on the other colour of square.
+            Square whiteKing = 0, blackKing = 56;
+            while (whiteKing == white || whiteKing == black) ++whiteKing;
+            while (blackKing == black || isDark(blackKing) == isDark(white)) ++blackKing;
+
+            std::string board = "11111111/11111111/11111111/11111111/11111111/11111111/11111111/11111111";
+            auto put = [&](char piece, Square s) { board[std::size_t((7 - rankOf(s)) * 9 + fileOf(s))] = piece; };
+            put('B', white);
+            put('b', black);
+            put('K', whiteKing);
+            put('k', blackKing);
+            CAPTURE(board);
+            CHECK(fromFen(board + " w - - 0 1").insufficientMaterial() == (isDark(white) == isDark(black)));
+        }
 }
 
 TEST_CASE("en passant square in a FEN is kept only if a pawn can legally capture") {
