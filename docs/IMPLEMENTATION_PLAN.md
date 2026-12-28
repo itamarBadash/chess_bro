@@ -380,7 +380,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes. If test 8 fails, stop and find out why. Everything after this relies on it.
 - **Commit:** `Add quiescence and draw detection, checked against minimax`
 
-### [ ] 2.5 Search: limits and stopping
+### [x] 2.5 Search: limits and stopping
 
 - **Who:** Dev A, alongside 2.7.
 - **Builds:** the remaining `Limits`, the `stopped` flag, soft and hard time, and discarding unfinished depths.
