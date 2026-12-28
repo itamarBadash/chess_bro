@@ -356,7 +356,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes; `tools/mutate.sh timebudget` has every survivor dealt with.
 - **Commit:** `Add time budget`
 
-### [ ] 2.3 Search: fixed depth
+### [x] 2.3 Search: fixed depth
 
 - **Who:** Dev A, alongside 2.7.
 - **Builds:** `Searcher`, `Frame`, the main loop, the search function with alpha-beta, mate and stalemate scores, the best line and the `MaxPly` guard. Only the `depth` limit works so far. At depth 0 it calls Evaluate directly. No `Table` or `Features` yet: both arrive in 4.2.
