@@ -47,6 +47,7 @@ private:
     bool setPosition(const Words& words);
     bool setOption(const Words& words);
     bool showPerft(const Words& words);
+    bool runBench(const Words& words);
     void show();
     void go(const Words& words);
     void requestStop();  // the search ends soon after

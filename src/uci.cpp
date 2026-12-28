@@ -1,5 +1,6 @@
 #include "uci.h"
 
+#include "bench.h"
 #include "evaluate.h"
 #include "movegen.h"
 
@@ -146,6 +147,7 @@ bool Uci::execute(const Words& words) {
     if (name == "position") return setPosition(words);
     if (name == "setoption") return setOption(words);
     if (name == "perft") return showPerft(words);
+    if (name == "bench") return runBench(words);
 
     if (name == "uci") {
         out.line("id name chess_bro " CHESS_BRO_VERSION);
@@ -236,6 +238,14 @@ bool Uci::showPerft(const Words& words) {
     out.line("Time: " + std::to_string(std::uint64_t(seconds.count() * 1000)) + " ms");
     out.line("Speed: " + std::to_string(std::uint64_t(double(total) / std::max(seconds.count(), 1e-6))) +
              " positions per second");
+    return true;
+}
+
+bool Uci::runBench(const Words& words) {
+    endSearch();
+    const std::int64_t depth = words.size() > 1 ? readNumber(words[1]).value_or(0) : BenchDepth;
+    if (depth < 1 || depth >= MaxPly) return complain("usage: bench [depth], with a depth from 1 to 127");
+    bench(int(depth), out);
     return true;
 }
 
