@@ -67,6 +67,7 @@ Work in the `asan` preset. It has asserts on, and catches memory mistakes as the
 
 ### Task check: before every code commit
 
+- From task 3.3b on: `tools/check.sh` passes. It covers the first two lines below and prints the bench total. It takes the lock by itself.
 - `unit` passes in `asan` **and** `release`.
 - If the task touches threads: `build/tsan/tests --test-suite=threads` is clean.
 - From task 2.10 on: run `bench` in `release`. If search or evaluation changed, end the commit message with `Bench: N`. If not, the total must be **the same as before**.
@@ -198,11 +199,12 @@ The first kind can share the machine. The second waits until it is alone, and th
 ### From task to `main`
 
 1. The dev rebases on `main`, runs the task check, and tells the lead the commit hash.
-2. The lead starts a new QA agent on that commit. It judges the work and not the story, so it is not told the dev's explanation.
-3. **Pass:** the lead merges with `git merge --ff-only`. If `main` has moved, the dev rebases first. The lead then looks at what moved, with `git diff --name-only <old base> main`, where the old base is `git merge-base main <the commit QA passed>`:
+2. For code, the lead runs `tools/check.sh` on that exact commit in a clean tree, with `--slow` if the rules of chess changed. If it fails, the work goes back to the dev without a QA check.
+3. The lead starts a new QA agent on that commit, and gives it the script's output, which names the commit. QA judges the work and not the story, so it is not told the dev's explanation.
+4. **Pass:** the lead merges with `git merge --ff-only`. If `main` has moved, the dev rebases first. The lead then looks at what moved, with `git diff --name-only <old base> main`, where the old base is `git merge-base main <the commit QA passed>`:
    - **Only files under `docs/`**, such as ticked boxes: merge, with no second check.
-   - **Anything else:** QA repeats the build and tests on the new commit, and the reading only if there was a conflict. This is a short check.
-4. **Fail:** the lead first calls the supervisor (below). If the failure stands, QA's report goes back to the same dev. They fix it and keep the task as one commit. A new QA agent then checks the fix and whatever it could affect, not the parts that already passed and did not change.
+   - **Anything else:** the lead runs `tools/check.sh` again on the new commit. QA repeats the reading only if there was a conflict, as a short check.
+5. **Fail:** the lead first calls the supervisor (below). If the failure stands, QA's report goes back to the same dev. They fix it and keep the task as one commit. A new QA agent then checks the fix and whatever it could affect, not the parts that already passed and did not change.
 
 **A QA report** lists each problem with: what is wrong, the file and line, how to see it, and the LLD section or task line it breaks. Each is either **must fix** or **suggestion**. Only a "must fix" fails the check, and it needs proof: a failing test, a run that others can repeat, or the exact design line that is broken. QA may write a throwaway test to prove a problem and hand it over, but the dev commits it.
 
@@ -213,7 +215,7 @@ In stage 2, QA made 339 tool calls against the devs' 155. Over stages 1 and 2, 2
 | Check | For | Budget |
 |---|---|---|
 | **Full** | Engine code: rules, search, evaluation, threads, time budget, UCI, table, net. Data. Closing a stage, with its report | 20 minutes and 25 tool calls |
-| **Short** | Scripts, changes to tests only, a match's log row, build and tests repeated after a rebase | 5 minutes and 8 tool calls |
+| **Short** | Scripts, changes to tests only, a match's log row, conflicts after a rebase | 5 minutes and 8 tool calls |
 | **None** | Documents, except the stage report | |
 
 - **Waiting does not count:** time spent on a required long run, such as `slow`, a mutation run or a match, is outside the budget.
@@ -240,12 +242,16 @@ It reads the task, the report and the commit. It does not replace the rule that 
 - Every line of "Done when" is true, checked by QA and not taken from the dev's word.
 - The code matches the LLD section, read side by side.
 
+**What `tools/check.sh` already covered is not done again.** QA confirms that the output names the commit it is checking, that the tree was clean and that the last line is PASS. It then spends its budget on what a script cannot do: reading the code against the LLD, missing cases, breaking the code by hand, and overflow. It may still rerun something for a specific reason, such as a doubt about the output, and says which.
+
+**The exception is a change to `tools/check.sh`, the workflow or the build files** (`CMakeLists.txt`, `CMakePresets.json`). A broken script that always passes would hide everything, so QA checks these without relying on the script's own output, and includes one deliberate failure of each kind: a failing test, a build error and a sanitizer error.
+
 **Then, by kind of task:**
 
 | Kind | QA also |
 |---|---|
-| **Engine code** | Builds from scratch and reruns `unit` in `asan` and `release`, plus `threads` under `tsan` if threads are involved. Checks that **every** listed test exists and really tests what the list says. Looks for missing cases: edges, both colours, empty and full. Breaks the code by hand in two or three places to see tests fail |
-| **Rules of chess** (1.4 to 1.9, and any later change to those files) | All perft counts, including `slow` |
+| **Engine code** | Reads the output of `tools/check.sh` (`unit` in `asan` and `release`, `threads` in `tsan`). Checks that **every** listed test exists and really tests what the list says. Looks for missing cases: edges, both colours, empty and full. Breaks the code by hand in two or three places to see tests fail |
+| **Rules of chess** (1.4 to 1.9, and any later change to those files) | All perft counts, including `slow`, from `tools/check.sh --slow` |
 | **Parts on the mutation list** | Reruns `tools/mutate.sh` when the part is finished, and judges every "harmless" comment |
 | **Speed-only or unused code** | The bench total is exactly the same as on `main` |
 | **Search change with a match** | Before: the `Bench: N` line is right, the minimax test still passes with `Features` off, and only one row has changed. After: the log row matches fastchess's output, with no broken games |
@@ -514,6 +520,18 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Needs:** 3.2
 - **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
 - **Commit:** `Record first match results`
+
+### [ ] 3.3b Check script and CI
+
+One command for the standard checks, so that they run once per commit and everybody trusts the same result.
+
+- **Who:** Dev A writes, and tests it between long runs
+- **Builds:** LLD 2, "Check script and CI": `tools/check.sh`, and a GitHub workflow that calls it on every push and pull request.
+- **Files:** `tools/check.sh`, `.github/workflows/check.yml`, LLD 2
+- **Tests first:** run by hand: a clean tree passes; uncommitted changes are named in the last line; a failing test, a build error, a memory error in `asan` and a data race in `tsan` each fail; a wrong `--bench` fails; a refused lock and a CPU that is too old each give a clear message.
+- **Needs:** 3.2
+- **Done when:** all of those behave. The workflow counts as **untested** until a run on GitHub has passed, which needs an approved push.
+- **Commit:** `Add check script and CI`
 
 ### [ ] 3.4 Clock experiment
 
