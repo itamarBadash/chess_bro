@@ -180,7 +180,7 @@ The last three are Git worktrees, made once by the lead before 1.1: `git worktre
 - **Agree the header first.** When a task uses something the other dev is still building, its interface is the one in the LLD, word for word. If it needs changing, both devs stop and tell the lead.
 - **A bug in the other dev's file** is reported to them, with a failing test if possible. Do not fix it yourself.
 - **Often only one dev is useful.** The tasks say so. Leaving a dev idle is better than inventing work or starting the next stage early.
-- Only the lead edits this file and `docs/EXPERIMENTS.md`.
+- Only the lead edits this file, `docs/EXPERIMENTS.md` and `docs/PROGRESS.md`.
 
 ### One heavy job at a time
 
@@ -223,7 +223,11 @@ The first kind can share the machine. The second waits until it is alone, and th
 | **Search change with a match** | Before: the `Bench: N` line is right, the minimax test still passes with `Features` off, and only one row has changed. After: the log row matches fastchess's output, with no broken games |
 | **Scripts** | Runs every failure case by hand, and reads the script for anything that could overwrite or delete work |
 | **Data and nets** | Reads 100 random lines, reruns `validate`, checks file sizes, and reruns the "matches the trainer" test |
-| **Closing a stage** | Goes through DESIGN.md's "Done when" for the stage, line by line |
+| **Closing a stage** | Goes through DESIGN.md's "Done when" for the stage, line by line. Checks every claim in the stage's section of `docs/PROGRESS.md` against the repo and its own results |
+
+**Overflow check, for all engine code.** For every number that comes from outside or keeps growing (UCI values, FEN counters, time sums, node counts, scores, ply and array indexes), QA works out the largest and smallest possible value, and confirms that the type holds it through every step of the calculation and that a test covers the extreme. UBSan is not enough: it only catches an overflow that a test triggers, and does not report unsigned wraparound or most narrowing conversions.
+
+**Stage report.** Before asking to push, the lead adds a short section to `docs/PROGRESS.md`, in plain language: what was built; what was checked and how; the measured numbers; what is still open; design changes the user approved.
 
 ### When to stop and ask the user
 
@@ -446,7 +450,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 ### [ ] 2.12 Close stage 2
 
 - **Who:** The lead and the user. Dev B fixes any Windows problem.
-- **Does:** build `windows`, and check its `bench` total equals the Linux one.
+- **Does:** build `windows`, and check its `bench` total equals the Linux one. QA makes one overflow check (section 5) of the parts merged before that rule: `position`, `movegen`, `evaluate`, `timebudget`, 2.3 and 2.7. Write the stage report (section 5), and have QA check it.
 - **Needs:** 2.11
 - **Done when:** the user has played a full game in a Windows chess app without trouble.
 - **Commit:** `Finish stage 2`
@@ -477,7 +481,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 ### [ ] 3.3 Prove the script and close stage 3
 
 - **Who:** The lead runs it. No dev is needed unless something breaks.
-- **Does:** LLD 11, stage 3 checks 1 and 2, then the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first.
+- **Does:** LLD 11, stage 3 checks 1 and 2, then the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it.
 - **Laptop:** about 1.5 hours
 - **Needs:** 3.2
 - **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; the Stockfish result is logged; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
@@ -574,7 +578,7 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 ### [ ] 4.21 Close stage 4
 
 - **Who:** Dev A takes `search`, Dev B takes `moveorder` and `table`. The lead runs the rest.
-- **Does:** mutation runs on `search`, `moveorder` and `table`; `unit` in `asan`; `threads` in `tsan`; compliance; `slow`; the `windows` build with the same bench total; 400 games against Stockfish.
+- **Does:** mutation runs on `search`, `moveorder` and `table`; `unit` in `asan`; `threads` in `tsan`; compliance; `slow`; the `windows` build with the same bench total; 400 games against Stockfish. Write the stage report (section 5), and have QA check it.
 - **Laptop:** under an hour, plus the mutation runs
 - **Needs:** 4.20
 - **Done when:** all clean, and the Stockfish result is logged.
@@ -687,7 +691,7 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 ### [ ] 5.10 Close stage 5
 
 - **Who:** As 4.21, with Dev A also taking `nnue`.
-- **Does:** the same list as 4.21, with a mutation run on `nnue` in place of `table`. Add a match of the current version against the last commit before 5.7.
+- **Does:** the same list as 4.21, with a mutation run on `nnue` in place of `table`. Add a match of the current version against the last commit before 5.7. The stage report is part of the list.
 - **Needs:** 5.9
 - **Done when:** all clean, and the net beats the hand-written evaluation clearly.
 - **Commit:** `Finish stage 5`
@@ -751,7 +755,7 @@ The numbers in LLD 8 live in `timebudget.cpp`, so the tuner cannot reach them un
 ### [ ] 6.6 Close the project
 
 - **Who:** As 4.21, with both devs sharing the mutation runs.
-- **Does:** the same list as 4.21, plus mutation runs on every part that needs every survivor investigated. Play 400 games against Stockfish with one thread.
+- **Does:** the same list as 4.21, plus mutation runs on every part that needs every survivor investigated. Play 400 games against Stockfish with one thread. The stage report is part of the list.
 - **Needs:** 6.4
 - **Done when:** DESIGN.md section 1, "The finished project can", is true line by line, and step 4 there is marked done.
 - **Commit:** `Finish stage 6`
