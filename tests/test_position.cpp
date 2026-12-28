@@ -1,4 +1,4 @@
-#include "position.h"
+#include "random_games.h"
 
 #include <doctest/doctest.h>
 
@@ -818,6 +818,11 @@ TEST_CASE("playNull passes the turn") {
     CHECK(pos.toFen() == "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 34");
     checkAgainstFen(pos);
 
+    Position black = fromFen("4k3/8/8/8/3pP3/8/8/4K3 b - e3 12 34");
+    black.playNull();
+    CHECK(black.toFen() == "4k3/8/8/8/3pP3/8/8/4K3 w - - 0 34");
+    checkAgainstFen(black);
+
     // Twice restores the fingerprint if there was no en passant square.
     for (const char* fen : {"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 5 9", "r3k2r/8/8/8/8/8/8/R3K2R b Kq - 5 9"}) {
         const Position before = fromFen(fen);
@@ -828,6 +833,38 @@ TEST_CASE("playNull passes the turn") {
         checkAgainstFen(twice);
         twice.playNull();
         CHECK(twice.key() == before.key());
+    }
+}
+
+TEST_CASE("random games: the fingerprint and everything else equal a fresh position after every move") {
+    int castles[2][2] = {}, enPassant[2] = {}, promotions[2][2][Queen + 1] = {}, rooksTakenAtHome[2] = {};
+    playRandomGames([&](const Position& before, Move m, const Position& after) {
+        CAPTURE(before.toFen());
+        CAPTURE(toText(m));
+        checkAgainstFen(after);
+
+        const Color us = before.sideToMove();
+        const bool capture = before.pieceOn(m.to()) != NoPiece;
+        if (m.kind() == Castling) ++castles[us][m.to() > m.from()];
+        if (m.kind() == EnPassant) ++enPassant[us];
+        if (m.kind() == Promotion) ++promotions[us][capture][m.promotion()];
+        // The mover's own rights cannot change because of a capture on the far side.
+        const int theirs = us == White ? 12 : 3;
+        if (capture && (before.castling() & theirs) != (after.castling() & theirs)) ++rooksTakenAtHome[us];
+    });
+
+    // Every special kind of move has been played, by both sides.
+    for (Color us : {White, Black}) {
+        CAPTURE(int(us));
+        CHECK(castles[us][0] > 0);
+        CHECK(castles[us][1] > 0);
+        CHECK(enPassant[us] > 0);
+        CHECK(rooksTakenAtHome[us] > 0);
+        for (PieceType t : {Knight, Bishop, Rook, Queen}) {
+            CAPTURE(int(t));
+            CHECK(promotions[us][0][t] > 0);
+            CHECK(promotions[us][1][t] > 0);
+        }
     }
 }
 

@@ -1,9 +1,12 @@
-#include "movegen.h"
+#include "random_games.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace cb;
 
@@ -239,6 +242,44 @@ TEST_CASE("legal: en passant that would expose the king") {
     // Two pawns could capture, but the one on the c file is pinned.
     CHECK(text(legal("4k3/b7/8/2PpP3/8/8/8/6K1 w - d6 0 2")) == "e5d6ep e5e6 g1f1 g1h1 g1f2 g1g2 g1h2");
     CHECK(text(legal("6k1/8/8/8/2pPp3/8/B7/4K3 b - d3 0 2")) == "e4d3ep e4e3 g8f7 g8g7 g8h7 g8f8 g8h8");
+}
+
+// The moves as numbers, lowest first, so that two lists can be compared whatever their order.
+static std::vector<int> sorted(const MoveList& list) {
+    std::vector<int> result;
+    for (int i = 0; i < list.size; ++i) result.push_back(list.moves[i].raw);
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+TEST_CASE("random games: noisy and quiet moves never overlap, and together are all moves") {
+    playRandomGames([](const Position&, Move, const Position& pos) {
+        CAPTURE(pos.toFen());
+        const std::vector<int> all = sorted(generated(pos, Gen::All));
+        const std::vector<int> noisy = sorted(generated(pos, Gen::Noisy)), quiet = sorted(generated(pos, Gen::Quiet));
+        std::vector<int> both;
+        std::merge(noisy.begin(), noisy.end(), quiet.begin(), quiet.end(), std::back_inserter(both));
+        CHECK(both == all);
+        CHECK(std::adjacent_find(both.begin(), both.end()) == both.end());  // no move twice
+        CHECK(std::all_of(noisy.begin(), noisy.end(), [&](int raw) { return isNoisy(pos, {std::uint16_t(raw)}); }));
+        CHECK(std::none_of(quiet.begin(), quiet.end(), [&](int raw) { return isNoisy(pos, {std::uint16_t(raw)}); }));
+    });
+}
+
+TEST_CASE("random games: swapping the colours gives the same moves, flipped top to bottom") {
+    playRandomGames([](const Position&, Move, const Position& pos) {
+        CAPTURE(pos.toFen());
+        const Position swapped = swapColors(pos);
+        for (Gen kind : {Gen::All, Gen::Noisy, Gen::Quiet}) {
+            MoveList flipped = generated(swapped, kind);
+            for (int i = 0; i < flipped.size; ++i) flipped.moves[i].raw ^= 56 | 56 << 6;
+            CHECK(sorted(flipped) == sorted(generated(pos, kind)));
+        }
+        MoveList legalMoves, legalSwapped;
+        generateLegal(pos, legalMoves);
+        generateLegal(swapped, legalSwapped);
+        CHECK(legalMoves.size == legalSwapped.size);
+    });
 }
 
 TEST_SUITE_END();
