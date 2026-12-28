@@ -11,6 +11,8 @@
 
 namespace cb {
 
+// Times are in milliseconds, and must be from -10^18 to 10^18, so that the time budget cannot overflow.
+// Any depth, node count and movesToGo is safe. `infinite` changes nothing here: it only tells UCI when to answer.
 struct Limits {
     std::optional<std::int64_t> timeMs[2];
     std::int64_t incMs[2] = {0, 0};
@@ -19,7 +21,7 @@ struct Limits {
     int depth = 0;            // 0 = no limit
     std::uint64_t nodes = 0;  // 0 = no limit
     bool infinite = false;
-    std::chrono::steady_clock::time_point start;  // when the command arrived
+    std::chrono::steady_clock::time_point start;  // when the command arrived; set it whenever there is a time limit
 };
 struct SearchInfo {
     int depth, selDepth, score;
@@ -51,6 +53,7 @@ public:
 private:
     int search(const Position& pos, int depth, int alpha, int beta, int ply);
     int quiesce(const Position& pos, int alpha, int beta, int ply);
+    std::int64_t elapsedMs() const;
     void enterNode(const Position& pos, int ply);
     bool isDraw(const Position& pos, int ply) const;
     void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
@@ -58,8 +61,12 @@ private:
     Frame frames[MaxPly + 1];         // one per half-move
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
     int rootIndex;                    // where the root is in `keys`
-    std::uint64_t nodes;
-    int selDepth;  // deepest half-move reached
+    std::uint64_t nodes, nodeLimit;
+    int selDepth;         // deepest half-move reached
+    std::int64_t hardMs;  // stop in the middle once this much time has passed
+    std::chrono::steady_clock::time_point start;
+    const std::atomic<bool>* stopRequest;
+    bool stopped;         // set once a limit is reached: every score is then meaningless
 };
 
 }  // namespace cb

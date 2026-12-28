@@ -2,19 +2,42 @@
 
 #include "evaluate.h"
 #include "movegen.h"
+#include "timebudget.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace cb {
+namespace {
+
+// Whichever limits were given, the shortest one counts.
+Budget budgetFor(const Limits& limits, Color us) {
+    constexpr std::int64_t Never = std::numeric_limits<std::int64_t>::max();
+    Budget budget{Never, Never};
+    if (limits.moveTimeMs) budget = moveTimeBudget(*limits.moveTimeMs);
+    if (limits.timeMs[us]) {
+        const Budget clock = timeBudget(*limits.timeMs[us], limits.incMs[us], limits.movesToGo);
+        budget = {std::min(budget.softMs, clock.softMs), std::min(budget.hardMs, clock.hardMs)};
+    }
+    return budget;
+}
+
+}  // namespace
 
 SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earlierKeys, const Limits& limits,
-                           const std::atomic<bool>&, const InfoCallback& onInfo) {
+                           const std::atomic<bool>& stop, const InfoCallback& onInfo) {
     keys = std::move(earlierKeys);
     rootIndex = int(keys.size());
     keys.resize(keys.size() + MaxPly + 1);
     nodes = 0;
+    nodeLimit = limits.nodes > 0 ? limits.nodes : std::numeric_limits<std::uint64_t>::max();
     selDepth = 0;
+    const Budget budget = budgetFor(limits, root.sideToMove());
+    hardMs = budget.hardMs;
+    start = limits.start;
+    stopRequest = &stop;
+    stopped = false;
     MoveList legal;
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
@@ -23,13 +46,19 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     const int maxDepth = limits.depth > 0 ? std::min(limits.depth, MaxPly - 1) : MaxPly - 1;
     for (int depth = 1; depth <= maxDepth; ++depth) {
         const int score = search(root, depth, -Infinite, Infinite, 0);
+        if (stopped) break;  // discard this depth
         const Frame& frame = frames[0];
         result = {frame.line[0], score, depth, nodes};
-        const auto time = std::chrono::steady_clock::now() - limits.start;
-        onInfo({depth, selDepth, score, nodes, std::chrono::duration_cast<std::chrono::milliseconds>(time).count(), 0,
-                {frame.line, frame.line + frame.lineLength}});
+        onInfo({depth, selDepth, score, nodes, elapsedMs(), 0, {frame.line, frame.line + frame.lineLength}});
+        if (elapsedMs() >= budget.softMs) break;
     }
+    result.nodes = nodes;
     return result;
+}
+
+std::int64_t Searcher::elapsedMs() const {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now() - start).count();
 }
 
 void Searcher::enterNode(const Position& pos, int ply) {
@@ -37,6 +66,8 @@ void Searcher::enterNode(const Position& pos, int ply) {
     selDepth = std::max(selDepth, ply);
     frames[ply].lineLength = 0;
     keys[rootIndex + ply] = pos.key();
+    if (nodes >= nodeLimit) stopped = true;
+    if (nodes % 2048 == 0 && (*stopRequest || elapsedMs() >= hardMs)) stopped = true;
 }
 
 bool Searcher::isDraw(const Position& pos, int ply) const {
@@ -67,6 +98,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     if (depth <= 0) return quiesce(pos, alpha, beta, ply);
 
     enterNode(pos, ply);
+    if (stopped) return 0;
     if (ply > 0 && isDraw(pos, ply)) return 0;
     if (ply >= MaxPly) return evaluate(pos);
 
@@ -78,6 +110,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
+        if (stopped) return 0;
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;
@@ -93,6 +126,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
 // Does not notice stalemate.
 int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
+    if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
     if (ply >= MaxPly) return evaluate(pos);
 
@@ -111,6 +145,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -quiesce(next, -beta, -alpha, ply + 1);
+        if (stopped) return 0;
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;

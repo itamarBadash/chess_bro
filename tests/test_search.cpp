@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,15 +33,20 @@ struct Outcome {
     std::vector<SearchInfo> infos;  // one for each finished depth
 };
 
-static Outcome searchTo(Searcher& searcher, int depth, const Position& pos,
-                        const std::vector<std::uint64_t>& earlierKeys = {}) {
+static Outcome searchWith(Searcher& searcher, const Position& pos, const Limits& limits,
+                          const std::vector<std::uint64_t>& earlierKeys = {}, bool stopFirst = false) {
     Outcome outcome;
-    Limits limits;
-    limits.depth = depth;
-    const std::atomic<bool> stop = false;
+    const std::atomic<bool> stop = stopFirst;
     outcome.result = searcher.run(pos, earlierKeys, limits, stop,
                                   [&](const SearchInfo& info) { outcome.infos.push_back(info); });
     return outcome;
+}
+
+static Outcome searchTo(Searcher& searcher, int depth, const Position& pos,
+                        const std::vector<std::uint64_t>& earlierKeys = {}) {
+    Limits limits;
+    limits.depth = depth;
+    return searchWith(searcher, pos, limits, earlierKeys);
 }
 
 static Outcome searchTo(int depth, const Position& pos, const std::vector<std::uint64_t>& earlierKeys = {}) {
@@ -349,6 +357,206 @@ TEST_CASE("the score equals plain minimax") {
             CAPTURE(depth);
             CHECK(searchTo(depth, pos).result.score == Minimax{}.search(pos, depth));
         }
+    }
+}
+
+
+static bool isLegal(const Position& pos, Move m) {
+    MoveList legal;
+    generateLegal(pos, legal);
+    return std::count(legal.moves, legal.moves + legal.size, m) == 1;
+}
+
+TEST_CASE("a position limit is exact, and the result is from the last finished depth") {
+    const Position pos = Position::start();
+    const auto searcher = std::make_unique<Searcher>();
+    const Outcome full = searchTo(*searcher, 4, pos);
+    // Around the end of the first two depths, and around the 2,048 positions between looks at the clock.
+    const std::uint64_t one = full.infos[0].nodes, two = full.infos[1].nodes;
+    for (const std::uint64_t limit : {std::uint64_t{1}, std::uint64_t{2}, one - 1, one, one + 1, two, two + 1,
+                                      std::uint64_t{2047}, std::uint64_t{2048}, std::uint64_t{2049}}) {
+        CAPTURE(limit);
+        REQUIRE(limit < full.result.nodes);
+        Limits limits;
+        limits.depth = 4;
+        limits.nodes = limit;
+        const Outcome outcome = searchWith(*searcher, pos, limits);
+        CHECK(outcome.result.nodes == limit);
+        CHECK(isLegal(pos, outcome.result.best));
+
+        // A depth counts only if it finished before the limit.
+        std::size_t finished = 0;
+        while (full.infos[finished].nodes < limit) ++finished;
+        REQUIRE(outcome.infos.size() == finished);
+        CHECK(outcome.result.depth == int(finished));
+        if (finished > 0) {
+            CHECK(outcome.result.best == full.infos[finished - 1].line[0]);
+            CHECK(outcome.result.score == full.infos[finished - 1].score);
+        }
+    }
+}
+
+
+TEST_CASE("stop set before starting still gives a legal move") {
+    const Position pos = Position::start();
+    Limits limits;
+    limits.depth = 5;
+    const Outcome outcome = searchWith(*std::make_unique<Searcher>(), pos, limits, {}, true);
+    CHECK(isLegal(pos, outcome.result.best));
+    CHECK(outcome.result.nodes == 2048);  // the first time it looks
+}
+
+TEST_CASE("stop set during a search ends it within 2,048 positions") {
+    const Position pos = Position::start();
+    Limits limits;
+    limits.depth = 5;
+    std::atomic<bool> stop = false;
+    std::uint64_t nodesAtStop = 0;
+    const SearchResult result = std::make_unique<Searcher>()->run(pos, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth != 3) return;
+        stop = true;
+        nodesAtStop = info.nodes;
+    });
+    CHECK(result.depth >= 3);
+    CHECK(isLegal(pos, result.best));
+    CHECK(result.nodes - nodesAtStop <= 2048);
+}
+
+
+TEST_CASE("the same search twice gives the same result") {
+    const Position pos = fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3");
+    Limits byDepth, byNodes;
+    byDepth.depth = 3;
+    byNodes.nodes = 5000;
+    const auto searcher = std::make_unique<Searcher>();
+    for (const Limits& limits : {byDepth, byNodes}) {
+        const SearchResult first = searchWith(*searcher, pos, limits).result;
+        const SearchResult second = searchWith(*searcher, pos, limits).result;
+        CHECK(first.nodes == second.nodes);
+        CHECK(first.score == second.score);
+        CHECK(first.best == second.best);
+        CHECK(first.depth == second.depth);
+    }
+}
+
+
+// The clock tests pretend that the command arrived long ago, or that a limit is days away.
+// So they hold however slow the machine is.
+static Limits startedAgo(std::int64_t ms) {
+    Limits limits;
+    limits.depth = 2;
+    limits.start = std::chrono::steady_clock::now() - std::chrono::milliseconds(ms);
+    return limits;
+}
+
+// Already at depth 1 this takes about 50,000 positions, so the clock is looked at many times.
+static const char* const ManyQueens = "4k3/qqqqqqq1/8/8/8/8/QQQQQQQ1/4K3 w - - 0 1";
+
+TEST_CASE("time per move") {
+    const auto searcher = std::make_unique<Searcher>();
+    Limits over = startedAgo(3'600'000);
+    over.moveTimeMs = 1000;
+    // The start position finishes depth 1 before the first look, and does not start depth 2.
+    CHECK(searchWith(*searcher, Position::start(), over).result.depth == 1);
+    // Here the first look comes in the middle of depth 1.
+    const Position queens = fromFen(ManyQueens);
+    const SearchResult stopped = searchWith(*searcher, queens, over).result;
+    CHECK(stopped.depth == 0);
+    CHECK(stopped.nodes == 2048);
+    CHECK(isLegal(queens, stopped.best));
+
+    Limits left = startedAgo(3'600'000);
+    left.moveTimeMs = 1'000'000'000;
+    CHECK(searchWith(*searcher, Position::start(), left).result.depth == 2);
+}
+
+TEST_CASE("the game clock of the side to move") {
+    const auto searcher = std::make_unique<Searcher>();
+    // 10^10 ms on the clock: the soft limit is 2.4 * 10^8 ms and the hard limit 10^9.
+    const std::int64_t clock = 10'000'000'030;
+    const Position queens = fromFen(ManyQueens);
+    for (const Color us : {White, Black}) {
+        CAPTURE(us);
+        const Position start = us == White ? Position::start() : swapColors(Position::start());
+        const Position many = us == White ? queens : swapColors(queens);
+
+        Limits pastSoft = startedAgo(600'000'000);
+        pastSoft.timeMs[us] = clock;
+        CHECK(searchWith(*searcher, start, pastSoft).result.depth == 1);
+        CHECK(searchWith(*searcher, many, pastSoft).result.depth == 1);  // not cut off in the middle
+
+        Limits pastHard = startedAgo(2'000'000'000);
+        pastHard.timeMs[us] = clock;
+        CHECK(searchWith(*searcher, many, pastHard).result.nodes == 2048);
+
+        // Both of these raise the soft limit above the time used.
+        Limits withIncrement = pastSoft;
+        withIncrement.incMs[us] = 1'000'000'000;
+        CHECK(searchWith(*searcher, start, withIncrement).result.depth == 2);
+        Limits lastMove = pastSoft;
+        lastMove.movesToGo = 1;
+        CHECK(searchWith(*searcher, start, lastMove).result.depth == 2);
+
+        Limits theirs = startedAgo(600'000'000);
+        theirs.timeMs[opposite(us)] = 1;
+        theirs.incMs[opposite(us)] = 1;
+        CHECK(searchWith(*searcher, start, theirs).result.depth == 2);
+    }
+}
+
+TEST_CASE("with several limits, the first one reached wins") {
+    const auto searcher = std::make_unique<Searcher>();
+    const std::int64_t farAway = 1'000'000'000'000;
+    Limits limits = startedAgo(3'600'000);
+    limits.timeMs[White] = farAway;
+    limits.moveTimeMs = 1000;
+    CHECK(searchWith(*searcher, Position::start(), limits).result.depth == 1);
+    limits.timeMs[White] = 1000;
+    limits.moveTimeMs = farAway;
+    CHECK(searchWith(*searcher, Position::start(), limits).result.depth == 1);
+    limits.timeMs[White] = farAway;
+    CHECK(searchWith(*searcher, Position::start(), limits).result.depth == 2);
+    limits.nodes = 30;
+    CHECK(searchWith(*searcher, Position::start(), limits).result.nodes == 30);
+}
+
+TEST_CASE("a search that runs on the real clock uses its time, and ends") {
+    Limits limits;
+    limits.moveTimeMs = 80;
+    limits.start = std::chrono::steady_clock::now();
+    const Outcome outcome = searchWith(*std::make_unique<Searcher>(), Position::start(), limits);
+    CHECK(std::chrono::steady_clock::now() - limits.start >= std::chrono::milliseconds(50));
+    CHECK(isLegal(Position::start(), outcome.result.best));
+}
+
+
+TEST_CASE("the largest and smallest limits are safe") {
+    const Position pos = Position::start();
+    const auto searcher = std::make_unique<Searcher>();
+    const std::int64_t most = 1'000'000'000'000'000'000;
+    for (const int movesToGo : {std::numeric_limits<int>::min(), 0, 1, std::numeric_limits<int>::max()}) {
+        CAPTURE(movesToGo);
+        Limits limits = startedAgo(3'600'000);
+        limits.timeMs[White] = limits.incMs[White] = most;
+        limits.moveTimeMs = most;
+        limits.movesToGo = movesToGo;
+        limits.nodes = std::numeric_limits<std::uint64_t>::max();
+        CHECK(searchWith(*searcher, pos, limits).result.depth == 2);
+
+        // A clock that has run out still leaves time for one depth.
+        limits.timeMs[White] = limits.incMs[White] = -most;
+        CHECK(searchWith(*searcher, pos, limits).result.depth == 1);
+        limits.timeMs[White].reset();
+        limits.moveTimeMs = -most;
+        CHECK(searchWith(*searcher, pos, limits).result.depth == 1);
+    }
+
+    for (const int depth : {std::numeric_limits<int>::min(), -1, 0, std::numeric_limits<int>::max()}) {
+        CAPTURE(depth);
+        Limits limits;
+        limits.depth = depth;
+        limits.nodes = 3000;
+        CHECK(searchWith(*searcher, pos, limits).result.nodes == 3000);
     }
 }
 
