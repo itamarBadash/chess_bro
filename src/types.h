@@ -9,6 +9,10 @@ using Bitboard = std::uint64_t;
 using Square = int;  // a1=0, b1=1 ... h1=7, a2=8 ... h8=63
 constexpr Square NoSquare = 64;
 
+constexpr int fileOf(Square s) { return s & 7; }
+constexpr int rankOf(Square s) { return s >> 3; }
+constexpr Bitboard bit(Square s) { return Bitboard{1} << s; }
+
 enum Color : std::uint8_t { White, Black };
 enum PieceType : std::uint8_t { Pawn, Knight, Bishop, Rook, Queen, King, NoPieceType };
 enum Piece : std::uint8_t { /* color * 6 + type, so 0..11 */ NoPiece = 12 };
