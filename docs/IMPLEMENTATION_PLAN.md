@@ -429,7 +429,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** each survivor has been read, and real gaps have a test.
 - **Commit:** `Close gaps in search tests` and `Close gaps in UCI tests`
 
-### [ ] 2.10 Bench
+### [x] 2.10 Bench
 
 - **Who:** Dev B, alongside Dev A's half of 2.9.
 - **Builds:** "Bench" in LLD 10. **Files:** `bench.h/.cpp`, `uci.cpp`
