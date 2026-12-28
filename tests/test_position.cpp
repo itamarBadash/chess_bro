@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <initializer_list>
 #include <string>
 #include <type_traits>
 
@@ -166,7 +167,7 @@ TEST_CASE("attackersTo finds both colours and uses the given occupied squares") 
 
 TEST_CASE("inCheck for each piece type, both colours, blocked and open") {
     struct Case {
-        const char* fen;
+        std::string fen;
         bool check;
     };
     for (const auto& [fen, check] : {
@@ -357,7 +358,8 @@ TEST_CASE("FEN rule 6: castling") {
     }
 
     struct Case {
-        const char *board, *allowed;  // the other letters must be rejected
+        std::string board;
+        const char* allowed;  // the other letters must be rejected
     };
     for (const auto& [board, allowed] : {
              Case{"r3k2r/8/8/8/8/8/8/R3K3", "Qkq"},   // one rook missing
@@ -472,7 +474,7 @@ TEST_CASE("damaged FENs never crash, and accepted ones survive a round trip") {
 
 TEST_CASE("too little material") {
     struct Case {
-        const char* board;
+        std::string board;
         bool draw;
     };
     for (const auto& [board, draw] : {
@@ -508,7 +510,8 @@ TEST_CASE("too little material") {
 
 TEST_CASE("en passant square in a FEN is kept only if a pawn can legally capture") {
     struct Case {
-        const char *fen, *stored;
+        std::string fen;
+        const char* stored;
     };
     for (const auto& [fen, stored] : {
              // A pawn on either side can capture
@@ -551,6 +554,280 @@ TEST_CASE("en passant square in a FEN is kept only if a pawn can legally capture
         std::string without = fen;
         without.replace(without.find(" - ") + 3, 2, "-");
         CHECK((fromFen(without).key() == pos.key()) == (pos.epSquare() == NoSquare));
+    }
+}
+
+// Everything a position knows must agree with what a fresh one, read from its FEN, works out from scratch.
+static void checkAgainstFen(const Position& pos) {
+    const std::string fen = pos.toFen();
+    CAPTURE(fen);
+    const Position fresh = fromFen(fen);
+    CHECK(pos.key() == fresh.key());
+    CHECK(pos.epSquare() == fresh.epSquare());
+    CHECK(pos.occupied() == fresh.occupied());
+    for (Color c : {White, Black}) {
+        CHECK(pos.pieces(c) == fresh.pieces(c));
+        CHECK(pos.king(c) == fresh.king(c));
+        for (PieceType t : {Pawn, Knight, Bishop, Rook, Queen, King}) CHECK(pos.pieces(c, t) == fresh.pieces(c, t));
+    }
+    for (Square s = 0; s < 64; ++s) CHECK(pos.pieceOn(s) == fresh.pieceOn(s));
+    CHECK(pos.sideToMove() == fresh.sideToMove());
+    CHECK(pos.castling() == fresh.castling());
+    CHECK(pos.halfmove() == fresh.halfmove());
+}
+
+static Move move(std::string_view from, std::string_view to, MoveKind kind = Normal, PieceType promotion = Knight) {
+    return makeMove(at(from), at(to), kind, promotion);
+}
+
+// The position after a legal move, as a FEN
+static std::string afterMove(std::string_view fen, Move m) {
+    CAPTURE(fen);
+    CAPTURE(toText(m));
+    Position pos = fromFen(fen);
+    CHECK(pos.play(m));
+    checkAgainstFen(pos);
+    return pos.toFen();
+}
+
+TEST_CASE("play: quiet move") {
+    CHECK(afterMove("4k3/8/8/8/8/8/8/R3K3 w - - 7 20", move("a1", "a6")) == "4k3/8/R7/8/8/8/8/4K3 b - - 8 20");
+    CHECK(afterMove("4k2r/8/8/8/8/8/8/4K3 b - - 0 20", move("h8", "h3")) == "4k3/8/8/8/8/7r/8/4K3 w - - 1 21");
+}
+
+TEST_CASE("play: pawn moves and captures reset the halfmove counter") {
+    CHECK(afterMove("4k3/8/8/8/8/4P3/8/4K3 w - - 7 20", move("e3", "e4")) == "4k3/8/8/8/4P3/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/4p3/8/8/8/8/8/4K3 b - - 7 20", move("e7", "e6")) == "4k3/8/4p3/8/8/8/8/4K3 w - - 0 21");
+    CHECK(afterMove("4k3/8/8/8/8/8/4P3/4K3 w - - 7 20", move("e2", "e4")) == "4k3/8/8/8/4P3/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/4p3/8/8/8/8/8/4K3 b - - 7 20", move("e7", "e5")) == "4k3/8/8/4p3/8/8/8/4K3 w - - 0 21");
+
+    CHECK(afterMove("4k3/8/r7/8/8/8/8/R3K3 w - - 7 20", move("a1", "a6")) == "4k3/8/R7/8/8/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/8/r7/8/8/8/8/N3K3 b - - 7 20", move("a6", "a1")) == "4k3/8/8/8/8/8/8/r3K3 w - - 0 21");
+    CHECK(afterMove("4k3/8/8/3p4/4P3/8/8/4K3 w - - 7 20", move("e4", "d5")) == "4k3/8/8/3P4/8/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/8/8/3p4/4P3/8/8/4K3 b - - 7 20", move("d5", "e4")) == "4k3/8/8/8/4p3/8/8/4K3 w - - 0 21");
+}
+
+TEST_CASE("play: en passant takes the pawn beside the target square") {
+    CHECK(afterMove("4k3/8/8/2pP4/8/8/8/4K3 w - c6 0 20", move("d5", "c6", EnPassant)) ==
+          "4k3/8/2P5/8/8/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 20", move("d5", "e6", EnPassant)) ==
+          "4k3/8/4P3/8/8/8/8/4K3 b - - 0 20");
+    CHECK(afterMove("4k3/8/8/8/2Pp4/8/8/4K3 b - c3 0 20", move("d4", "c3", EnPassant)) ==
+          "4k3/8/8/8/8/2p5/8/4K3 w - - 0 21");
+    CHECK(afterMove("4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 20", move("d4", "e3", EnPassant)) ==
+          "4k3/8/8/8/8/4p3/8/4K3 w - - 0 21");
+}
+
+TEST_CASE("play: any other move gives up en passant") {
+    CHECK(afterMove("4k3/8/8/2pP4/8/8/8/4K3 w - c6 0 20", move("e1", "e2")) == "4k3/8/8/2pP4/8/8/4K3/8 b - - 1 20");
+    CHECK(afterMove("4k3/8/8/8/2Pp4/8/8/4K3 b - c3 0 20", move("d4", "d3")) == "4k3/8/8/8/2P5/3p4/8/4K3 w - - 0 21");
+}
+
+TEST_CASE("play: castling moves the rook too") {
+    CHECK(afterMove("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 7 20", move("e1", "g1", Castling)) ==
+          "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 8 20");
+    CHECK(afterMove("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 7 20", move("e1", "c1", Castling)) ==
+          "r3k2r/8/8/8/8/8/8/2KR3R b kq - 8 20");
+    CHECK(afterMove("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 7 20", move("e8", "g8", Castling)) ==
+          "r4rk1/8/8/8/8/8/8/R3K2R w KQ - 8 21");
+    CHECK(afterMove("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 7 20", move("e8", "c8", Castling)) ==
+          "2kr3r/8/8/8/8/8/8/R3K2R w KQ - 8 21");
+}
+
+TEST_CASE("play: promotion to each piece, with and without capture") {
+    for (PieceType t : {Knight, Bishop, Rook, Queen}) {
+        const std::string white(1, "PNBRQ"[t]), black(1, "pnbrq"[t]);
+        CAPTURE(white);
+        CHECK(afterMove("n7/1P6/8/8/8/k7/8/4K3 w - - 7 20", move("b7", "b8", Promotion, t)) ==
+              "n" + white + "6/8/8/8/8/k7/8/4K3 b - - 0 20");
+        CHECK(afterMove("n7/1P6/8/8/8/k7/8/4K3 w - - 7 20", move("b7", "a8", Promotion, t)) ==
+              white + "7/8/8/8/8/k7/8/4K3 b - - 0 20");
+        CHECK(afterMove("4k3/8/K7/8/8/8/1p6/N7 b - - 7 20", move("b2", "b1", Promotion, t)) ==
+              "4k3/8/K7/8/8/8/8/N" + black + "6 w - - 0 21");
+        CHECK(afterMove("4k3/8/K7/8/8/8/1p6/N7 b - - 7 20", move("b2", "a1", Promotion, t)) ==
+              "4k3/8/K7/8/8/8/8/" + black + "7 w - - 0 21");
+    }
+}
+
+TEST_CASE("castling rights lost by king moves, rook moves and rook captures, for each corner") {
+    struct Case {
+        std::string fen;
+        Move move;
+        std::string rights;  // afterwards
+    };
+    for (const auto& [fen, m, rights] : {
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", move("e1", "e2"), "kq"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", move("e8", "e7"), "KQ"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", move("a1", "b1"), "Kkq"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", move("h1", "h2"), "Qkq"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", move("a8", "b8"), "KQk"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", move("h8", "h7"), "KQq"},
+             // A rook taking a rook costs both sides one
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", move("a1", "a8"), "Kk"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", move("h8", "h1"), "Qq"},
+             // Another piece takes it
+             Case{"r3k2r/8/5b2/8/8/8/8/R3K2R b KQkq - 0 1", move("f6", "a1"), "Kkq"},
+             Case{"r3k2r/8/2b5/8/8/8/8/R3K2R b KQkq - 0 1", move("c6", "h1"), "Qkq"},
+             Case{"r3k2r/8/8/8/8/5B2/8/R3K2R w KQkq - 0 1", move("f3", "a8"), "KQk"},
+             Case{"r3k2r/8/8/8/8/2B5/8/R3K2R w KQkq - 0 1", move("c3", "h8"), "KQq"},
+             // A promoting pawn takes it
+             Case{"r3k2r/8/8/8/8/8/1p6/R3K2R b KQkq - 0 1", move("b2", "a1", Promotion, Queen), "Kkq"},
+             Case{"r3k2r/8/8/8/8/8/6p1/R3K2R b KQkq - 0 1", move("g2", "h1", Promotion, Rook), "Qkq"},
+             Case{"r3k2r/1P6/8/8/8/8/8/R3K2R w KQkq - 0 1", move("b7", "a8", Promotion, Knight), "KQk"},
+             Case{"r3k2r/6P1/8/8/8/8/8/R3K2R w KQkq - 0 1", move("g7", "h8", Promotion, Bishop), "KQq"},
+             // Rights already lost stay lost, and other moves cost nothing
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w Q - 0 1", move("a1", "a2"), "-"},
+             Case{"r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1", move("a1", "a2"), "Kq"},
+             Case{"rn2k2r/8/8/8/8/8/8/RN2K2R w KQkq - 0 1", move("b1", "c3"), "KQkq"},
+             Case{"rn2k2r/8/8/8/8/8/8/RN2K2R b KQkq - 0 1", move("b8", "c6"), "KQkq"},
+         }) {
+        const std::string after = afterMove(fen, m);
+        const std::size_t start = after.find(' ') + 3;
+        CHECK(after.substr(start, after.find(' ', start) - start) == rights);
+    }
+}
+
+TEST_CASE("play returns false if the mover's king is left attacked") {
+    struct Case {
+        std::string fen;
+        Move move;
+        bool legal;
+    };
+    for (const auto& [fen, m, legal] : {
+             // A pinned piece leaves the line, or stays on it
+             Case{"4r1k1/8/8/8/8/8/4R3/4K3 w - - 0 1", move("e2", "d2"), false},
+             Case{"4r1k1/8/8/8/8/8/4R3/4K3 w - - 0 1", move("e2", "e5"), true},
+             Case{"4r1k1/8/8/8/8/8/4R3/4K3 w - - 0 1", move("e2", "e8"), true},
+             Case{"4k3/4n3/8/8/8/8/8/4R1K1 b - - 0 1", move("e7", "c6"), false},
+             Case{"6k1/8/8/8/7b/8/5P2/4K3 w - - 0 1", move("f2", "f3"), false},
+             Case{"6k1/8/8/8/7b/6P1/8/4K3 w - - 0 1", move("g3", "h4"), true},
+             Case{"4k3/3p4/8/1B6/8/8/8/6K1 b - - 0 1", move("d7", "d5"), false},
+             // The king steps into attack, or out of it
+             Case{"3r2k1/8/8/8/8/8/8/4K3 w - - 0 1", move("e1", "d1"), false},
+             Case{"3r2k1/8/8/8/8/8/8/4K3 w - - 0 1", move("e1", "f1"), true},
+             Case{"4k3/8/8/8/8/8/8/3R2K1 b - - 0 1", move("e8", "d7"), false},
+             Case{"4k3/8/8/8/8/8/8/3R2K1 b - - 0 1", move("e8", "e7"), true},
+             // It backs away along the line of the piece giving check
+             Case{"4r1k1/8/8/8/8/8/4K3/8 w - - 0 1", move("e2", "e1"), false},
+             // It takes a piece that is guarded, or not
+             Case{"3r2k1/8/8/8/8/8/3n4/4K3 w - - 0 1", move("e1", "d2"), false},
+             Case{"6k1/8/8/8/8/8/3n4/4K3 w - - 0 1", move("e1", "d2"), true},
+             // In check, and another piece moves: ignoring the check, blocking it, or taking the attacker
+             Case{"4r1k1/8/8/8/8/8/3R4/4K3 w - - 0 1", move("d2", "d8"), false},
+             Case{"4r1k1/8/8/8/8/8/3R4/4K3 w - - 0 1", move("d2", "e2"), true},
+             Case{"4r1k1/8/2B5/8/8/8/8/4K3 w - - 0 1", move("c6", "e8"), true},
+             // Castling onto an attacked square
+             Case{"4k1r1/8/8/8/8/8/8/4K2R w K - 0 1", move("e1", "g1", Castling), false},
+             Case{"r3k3/8/8/8/8/8/8/2R3K1 b q - 0 1", move("e8", "c8", Castling), false},
+             // En passant opens the rank
+             Case{"4k3/8/8/K2pP2r/8/8/8/8 w - - 0 1", move("e5", "d6", EnPassant), false},
+             Case{"8/8/8/8/k2Pp2R/8/8/4K3 b - - 0 1", move("e4", "d3", EnPassant), false},
+         }) {
+        CAPTURE(fen);
+        CAPTURE(toText(m));
+        CHECK(fromFen(fen).play(m) == legal);
+    }
+}
+
+TEST_CASE("play: a double push stores the en passant square only if a pawn can legally capture") {
+    struct Case {
+        std::string fen;
+        Move move;
+        std::string stored;
+    };
+    for (const auto& [fen, m, stored] : {
+             // An enemy pawn on either side
+             Case{"4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "e3"},
+             Case{"4k3/8/8/8/5p2/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "e3"},
+             Case{"4k3/4p3/8/3P4/8/8/8/4K3 b - - 0 1", move("e7", "e5"), "e6"},
+             Case{"4k3/4p3/8/5P2/8/8/8/4K3 b - - 0 1", move("e7", "e5"), "e6"},
+             Case{"4k3/8/8/8/1p6/8/P7/4K3 w - - 0 1", move("a2", "a4"), "a3"},
+             Case{"4k3/7p/8/6P1/8/8/8/4K3 b - - 0 1", move("h7", "h5"), "h6"},
+             // No enemy pawn beside it: none, one's own, one round the board's edge, or another piece
+             Case{"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"4k3/8/8/8/3P4/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"4k3/8/8/7p/7p/8/P7/4K3 w - - 0 1", move("a2", "a4"), "-"},
+             Case{"4k3/8/8/8/3n4/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"4k3/4p3/8/8/8/8/8/4K3 b - - 0 1", move("e7", "e5"), "-"},
+             // Not a double push of a pawn
+             Case{"4k3/8/8/8/3p4/4P3/8/4K3 w - - 0 1", move("e3", "e4"), "-"},
+             Case{"5k2/8/8/8/3p4/8/4R3/4K3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"4k3/4r3/8/3P4/8/8/8/3K4 b - - 0 1", move("e7", "e5"), "-"},
+             // The capturer is pinned
+             Case{"3k4/8/8/8/3p4/8/4P3/3RK3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"3rk3/4p3/8/3P4/8/8/8/3K4 b - - 0 1", move("e7", "e5"), "-"},
+             // Both pawns leaving the rank exposes the king
+             Case{"8/8/8/8/R2p3k/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "-"},
+             Case{"4k3/4p3/8/r2P3K/8/8/8/8 b - - 0 1", move("e7", "e5"), "-"},
+             // The pushed pawn gives check, and may be captured
+             Case{"8/8/8/3k4/3p4/8/4P3/4K3 w - - 0 1", move("e2", "e4"), "e3"},
+             Case{"4k3/4p3/8/3P4/3K4/8/8/8 b - - 0 1", move("e7", "e5"), "e6"},
+         }) {
+        const std::string after = afterMove(fen, m);
+        const std::size_t start = after.find(" - ") + 3;
+        CHECK(after.substr(start, after.find(' ', start) - start) == stored);
+    }
+}
+
+// Plays the moves from the start position, checking each one.
+static Position line(std::initializer_list<Move> moves) {
+    Position pos = Position::start();
+    for (Move m : moves) {
+        CAPTURE(toText(m));
+        CHECK(pos.play(m));
+        checkAgainstFen(pos);
+    }
+    return pos;
+}
+
+TEST_CASE("fingerprint: two move orders agree, and different positions differ") {
+    const Move nf3 = move("g1", "f3"), nc3 = move("b1", "c3"), nf6 = move("g8", "f6"), nc6 = move("b8", "c6");
+    const Position pos = line({nf3, nf6, nc3, nc6});
+    CHECK(pos.key() == line({nc3, nc6, nf3, nf6}).key());
+    CHECK(pos.key() == line({nc3, nf6, nf3, nc6}).key());
+
+    // Out and back again: the start position, with other counters
+    const Position back = line({nf3, nf6, move("f3", "g1"), move("f6", "g8")});
+    CHECK(back.key() == Position::start().key());
+    CHECK(back.halfmove() == 4);
+
+    // Double pushes leave no trace when nothing can capture en passant.
+    const Move e4 = move("e2", "e4"), e5 = move("e7", "e5"), d4 = move("d2", "d4"), d5 = move("d7", "d5");
+    CHECK(line({e4, e5, d4, d5}).key() == line({d4, d5, e4, e5}).key());
+
+    // The same board with a different side to move, rights or en passant square
+    const std::uint64_t key = fromFen("r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq - 0 1").key();
+    CHECK(key != fromFen("r3k2r/8/8/3pP3/8/8/8/R3K2R b KQkq - 0 1").key());
+    for (const char* rights : {"-", "K", "Q", "k", "q", "Qkq", "Kkq", "KQq", "KQk"})
+        CHECK(key != fromFen(std::string("r3k2r/8/8/3pP3/8/8/8/R3K2R w ") + rights + " - 0 1").key());
+    CHECK(key != fromFen("r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq d6 0 1").key());
+}
+
+TEST_CASE("counters go on past the largest values a FEN may contain") {
+    Position pos = fromFen("4k3/8/8/8/8/8/8/4K3 b - - 1000 10000");
+    CHECK(pos.play(move("e8", "e7")));
+    CHECK(pos.toFen() == "8/4k3/8/8/8/8/8/4K3 w - - 1001 10001");
+}
+
+TEST_CASE("playNull passes the turn") {
+    Position pos = fromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 12 34");
+    pos.playNull();
+    CHECK(pos.toFen() == "4k3/8/8/3pP3/8/8/8/4K3 b - - 0 34");
+    checkAgainstFen(pos);
+    pos.playNull();
+    CHECK(pos.toFen() == "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 34");
+    checkAgainstFen(pos);
+
+    // Twice restores the fingerprint if there was no en passant square.
+    for (const char* fen : {"r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 5 9", "r3k2r/8/8/8/8/8/8/R3K2R b Kq - 5 9"}) {
+        const Position before = fromFen(fen);
+        Position twice = before;
+        twice.playNull();
+        CHECK(twice.key() != before.key());
+        CHECK(twice.halfmove() == 0);
+        checkAgainstFen(twice);
+        twice.playNull();
+        CHECK(twice.key() == before.key());
     }
 }
 

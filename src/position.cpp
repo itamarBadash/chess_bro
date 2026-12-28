@@ -3,7 +3,10 @@
 #include "attacks.h"
 
 #include <algorithm>
+#include <array>
+#include <cassert>
 #include <charconv>
+#include <cstdlib>
 
 namespace cb {
 namespace {
@@ -23,6 +26,20 @@ constexpr Keys makeKeys() {
     return k;
 }
 constexpr Keys keys = makeKeys();
+
+// The castling rights that survive a move from or to each square.
+constexpr std::array<std::uint8_t, 64> makeKeep() {
+    std::array<std::uint8_t, 64> keep;
+    keep.fill(15);
+    keep[0] = 15 - 2;       // a1
+    keep[4] = 15 - 1 - 2;   // e1
+    keep[7] = 15 - 1;       // h1
+    keep[56] = 15 - 8;      // a8
+    keep[60] = 15 - 4 - 8;  // e8
+    keep[63] = 15 - 4;      // h8
+    return keep;
+}
+constexpr auto keep = makeKeep();
 
 constexpr std::string_view PieceLetters = "PNBRQKpnbrqk";
 constexpr std::string_view CastlingLetters = "KQkq";
@@ -177,6 +194,51 @@ std::string Position::toFen() const {
     return fen + ' ' + std::to_string(halfmoves) + ' ' + std::to_string(fullmoves);
 }
 
+bool Position::play(Move m) {
+    const Square from = m.from(), to = m.to();
+    const Piece moved = board[from];
+    assert(colorOf(moved) == stm);
+    const Square captured = m.kind() == EnPassant ? to ^ 8 : to;  // the pawn beside the target square
+    const bool capture = board[captured] != NoPiece;
+
+    remove(from);
+    if (capture) remove(captured);
+    put(m.kind() == Promotion ? makePiece(stm, m.promotion()) : moved, to);
+    if (m.kind() == Castling) {
+        const bool kingSide = to > from;  // ">=" is the same: a move never stays put
+        remove(kingSide ? to + 1 : to - 2);
+        put(makePiece(stm, Rook), kingSide ? to - 1 : to + 1);
+    }
+
+    fingerprint ^= keys.castling[castlingRights];
+    castlingRights &= keep[from] & keep[to];
+    fingerprint ^= keys.castling[castlingRights];
+
+    if (ep != NoSquare) fingerprint ^= keys.epFile[fileOf(ep)];
+    ep = NoSquare;
+    halfmoves = typeOf(moved) == Pawn || capture ? 0 : halfmoves + 1;
+    fullmoves += stm == Black;
+    stm = opposite(stm);
+    fingerprint ^= keys.blackToMove;
+
+    if (typeOf(moved) == Pawn && std::abs(to - from) == 16) {
+        const Square target = (from + to) / 2;
+        if (canCaptureEnPassant(target)) {
+            ep = std::uint8_t(target);
+            fingerprint ^= keys.epFile[fileOf(target)];
+        }
+    }
+    return !isAttacked(king(opposite(stm)), stm);
+}
+
+void Position::playNull() {
+    if (ep != NoSquare) fingerprint ^= keys.epFile[fileOf(ep)];
+    ep = NoSquare;
+    halfmoves = 0;
+    stm = opposite(stm);
+    fingerprint ^= keys.blackToMove;
+}
+
 Bitboard Position::attackersTo(Square s, Bitboard occupied) const {
     // A white pawn attacks s from the squares a black pawn on s would attack, and the other way round.
     return (attacks::pawn(Black, s) & pieces(White, Pawn)) | (attacks::pawn(White, s) & pieces(Black, Pawn)) |
@@ -202,6 +264,16 @@ void Position::put(Piece p, Square s) {
     byType[typeOf(p)] |= bit(s);
     byColor[colorOf(p)] |= bit(s);
     board[s] = p;
+    fingerprint ^= keys.piece[p][s];
+}
+
+void Position::remove(Square s) {
+    const Piece p = board[s];
+    assert(p != NoPiece);
+    byType[typeOf(p)] ^= bit(s);
+    byColor[colorOf(p)] ^= bit(s);
+    board[s] = NoPiece;
+    fingerprint ^= keys.piece[p][s];
 }
 
 std::uint64_t Position::computeKey() const {

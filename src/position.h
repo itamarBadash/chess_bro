@@ -15,6 +15,10 @@ public:
     static Position start();
     std::string toFen() const;
 
+    // `m` must be roughly legal. Returns false if it leaves the mover's king attacked: then throw *this away.
+    bool play(Move m);
+    void playNull();  // passes the turn
+
     Bitboard pieces(Color c, PieceType t) const { return byColor[c] & byType[t]; }
     Bitboard pieces(Color c) const { return byColor[c]; }
     Bitboard occupied() const { return byColor[White] | byColor[Black]; }
@@ -39,7 +43,9 @@ private:
     std::uint8_t castlingRights, ep;  // rights: 1 K, 2 Q, 4 k, 8 q
     Color stm;
 
+    // Both keep the fingerprint up to date.
     void put(Piece p, Square s);
+    void remove(Square s);
     std::uint64_t computeKey() const;
     // Can the side to move legally capture en passant on `target`? The pushed pawn must be in place.
     bool canCaptureEnPassant(Square target) const;
