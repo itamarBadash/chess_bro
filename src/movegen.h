@@ -25,4 +25,7 @@ void generate(const Position& pos, Gen kind, MoveList& out);
 void generateLegal(const Position& pos, MoveList& out);
 bool isNoisy(const Position& pos, Move m);
 
+// How many positions can be reached in exactly `depth` half-moves.
+std::uint64_t perft(const Position& pos, int depth);
+
 }  // namespace cb

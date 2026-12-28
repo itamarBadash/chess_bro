@@ -53,7 +53,7 @@ void addPawnMoves(const Position& pos, bool noisy, MoveList& out) {
 void addCastling(const Position& pos, MoveList& out) {
     const Color us = pos.sideToMove(), them = opposite(us);
     const int rights = pos.castling() >> (us == White ? 0 : 2);  // 1 king side, 2 queen side
-    // Without rights this only saves the check test: "&" or "|" gives the same moves.
+    // This early return only saves the check test when there are no rights. The lines below test each right again.
     if (!(rights & 3) || pos.inCheck()) return;
 
     const Square a1 = us == White ? 0 : 56, king = a1 + 4;
@@ -94,6 +94,18 @@ void generateLegal(const Position& pos, MoveList& out) {
 
 bool isNoisy(const Position& pos, Move m) {
     return pos.pieceOn(m.to()) != NoPiece || m.kind() == EnPassant || (m.kind() == Promotion && m.promotion() == Queen);
+}
+
+std::uint64_t perft(const Position& pos, int depth) {
+    if (depth == 0) return 1;
+    MoveList moves;
+    generate(pos, Gen::All, moves);
+    std::uint64_t total = 0;
+    for (int i = 0; i < moves.size; ++i) {
+        Position next = pos;
+        if (next.play(moves.moves[i])) total += perft(next, depth - 1);
+    }
+    return total;
 }
 
 }  // namespace cb
