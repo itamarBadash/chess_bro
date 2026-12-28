@@ -53,7 +53,8 @@ void addPawnMoves(const Position& pos, bool noisy, MoveList& out) {
 void addCastling(const Position& pos, MoveList& out) {
     const Color us = pos.sideToMove(), them = opposite(us);
     const int rights = pos.castling() >> (us == White ? 0 : 2);  // 1 king side, 2 queen side
-    // This early return only saves the check test when there are no rights. The lines below test each right again.
+    // This early return only saves the check test when there are no rights. The lines below test each right again,
+    // so no test can tell "&" from "|" here.
     if (!(rights & 3) || pos.inCheck()) return;
 
     const Square a1 = us == White ? 0 : 56, king = a1 + 4;

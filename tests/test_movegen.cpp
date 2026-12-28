@@ -104,6 +104,13 @@ TEST_CASE("pawns: promotion") {
                "b7a8q b7a8r b7a8b b7a8n b7b8q b7c8q b7c8r b7c8b b7c8n", "b7b8r b7b8b b7b8n a1b1 a1a2 a1b2");
     checkMoves("k6K/8/8/8/8/8/1p6/N1R5 b - - 0 1",
                "b2a1q b2a1r b2a1b b2a1n b2b1q b2c1q b2c1r b2c1b b2c1n", "b2b1r b2b1b b2b1n a8a7 a8b7 a8b8");
+    // From the a and h files
+    checkMoves("1n4n1/P6P/8/8/8/8/8/K6k w - - 0 1",
+               "a7a8q a7b8q a7b8r a7b8b a7b8n h7g8q h7g8r h7g8b h7g8n h7h8q",
+               "a7a8r a7a8b a7a8n h7h8r h7h8b h7h8n a1b1 a1a2 a1b2");
+    checkMoves("k6K/8/8/8/8/8/p6p/1N4N1 b - - 0 1",
+               "a2a1q a2b1q a2b1r a2b1b a2b1n h2g1q h2g1r h2g1b h2g1n h2h1q",
+               "a2a1r a2a1b a2a1n h2h1r h2h1b h2h1n a8a7 a8b7 a8b8");
     // Blocked
     checkMoves("1n6/1P6/8/8/8/8/8/K6k w - - 0 1", "", "a1b1 a1a2 a1b2");
     checkMoves("k6K/8/8/8/8/8/1p6/1N6 b - - 0 1", "", "a8a7 a8b7 a8b8");
@@ -189,6 +196,10 @@ TEST_CASE("the whole order: noisy before quiet, then by piece type, from square 
                "b4b3 g6g5 c7c5 c7c6 d7d6 b6a4 b6c4 b6c8 f6g4 f6h5 f6h7 f6g8 "
                "a6d3 a6c4 a6b5 a6b7 a6c8 g7h6 g7f8 a8b8 a8c8 a8d8 h8h4 h8h5 h8h6 h8h7 h8f8 h8g8 "
                "e7c5 e7d6 e7d8 e7f8 e8d8 e8f8 e8c8castle e8g8castle");
+}
+
+TEST_CASE("a full move list: the position with the most legal moves known, 218") {
+    CHECK(legal("R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1").size == 218);
 }
 
 TEST_CASE("legal: castling into check") {
