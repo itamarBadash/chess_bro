@@ -488,7 +488,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 
 **Result:** one command that says whether a change made the engine stronger.
 
-### [ ] 3.1 Opening book
+### [x] 3.1 Opening book
 
 - **Who:** Dev B, alongside 3.2.
 - **Builds:** `tools/8moves_v3.pgn.zip` from `https://github.com/official-stockfish/books` (0.8 MB, public domain).
@@ -496,7 +496,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** `python3 -m zipfile -t` accepts it and it holds 34,700 games.
 - **Commit:** `Add opening book`
 
-### [ ] 3.2 Match script
+### [x] 3.2 Match script
 
 - **Who:** Dev A. Once 3.1 is done, Dev B prepares the throwaway branches: a crashing engine, one that does not build, and one with the queen worth 100.
 - **Builds:** LLD 11, "Script" and "Results log".
