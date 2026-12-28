@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cstdint>
 #include <string>
 
@@ -12,10 +13,21 @@ constexpr Square NoSquare = 64;
 constexpr int fileOf(Square s) { return s & 7; }
 constexpr int rankOf(Square s) { return s >> 3; }
 constexpr Bitboard bit(Square s) { return Bitboard{1} << s; }
+constexpr Square lowestSquare(Bitboard b) { return std::countr_zero(b); }  // NoSquare if empty
+constexpr Square popLowestSquare(Bitboard& b) {
+    const Square s = lowestSquare(b);
+    b &= b - 1;
+    return s;
+}
 
 enum Color : std::uint8_t { White, Black };
 enum PieceType : std::uint8_t { Pawn, Knight, Bishop, Rook, Queen, King, NoPieceType };
 enum Piece : std::uint8_t { /* color * 6 + type, so 0..11 */ NoPiece = 12 };
+
+constexpr Color opposite(Color c) { return Color(c ^ 1); }
+constexpr Piece makePiece(Color c, PieceType t) { return Piece(c * 6 + t); }
+constexpr Color colorOf(Piece p) { return Color(p / 6); }  // not for NoPiece
+constexpr PieceType typeOf(Piece p) { return PieceType(p % 6); }
 
 enum MoveKind : std::uint8_t { Normal, Promotion, EnPassant, Castling };
 
