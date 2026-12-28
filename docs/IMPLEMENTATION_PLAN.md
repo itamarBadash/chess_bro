@@ -261,7 +261,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** task check passes.
 - **Commit:** `Add attack tables`
 
-### [ ] 1.3 Mutation script
+### [x] 1.3 Mutation script
 
 - **Who:** Dev B, alongside 1.2. Write the script against the small `types` suite first, then finish on `attacks` once 1.2 is merged.
 - **Builds:** `tools/mutate.sh` and `mull.yml`, as in LLD 18. Proving this early, on a small part, avoids surprises later.
