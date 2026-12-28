@@ -13,6 +13,25 @@ add_library(core STATIC ${CORE_SOURCES})
 set_target_properties(core PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(core PUBLIC include)
 
+# The version is the short Git commit. `.git` is a folder, or a file in a worktree. Without it, this may be a plain copy
+# inside some other repository, whose commit would be wrong.
+set(COMMIT "")
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.git)
+  execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                  OUTPUT_VARIABLE COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  # Git adds a line to this file whenever HEAD moves, so the next build configures again and sees the new commit.
+  execute_process(COMMAND git rev-parse --path-format=absolute --git-path logs/HEAD
+                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                  OUTPUT_VARIABLE HEAD_LOG OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(EXISTS "${HEAD_LOG}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HEAD_LOG})
+  endif()
+endif()
+if(NOT COMMIT)
+  set(COMMIT unknown)
+endif()
+set_source_files_properties(src/uci.cpp PROPERTIES COMPILE_DEFINITIONS CHESS_BRO_VERSION="${COMMIT}")
+
 add_executable(chess_bro src/main.cpp)
 target_link_libraries(chess_bro PRIVATE core)
 
