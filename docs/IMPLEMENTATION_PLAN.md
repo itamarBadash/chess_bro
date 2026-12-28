@@ -322,7 +322,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **If a count is wrong:** compare the per-move counts with Stockfish's `go perft N`, follow the move that differs one level down, and repeat until the bad position is found. Add that position as a small test, then fix it.
 - **Commit:** `Add perft and check all reference counts`
 
-### [ ] 1.9 Close stage 1
+### [x] 1.9 Close stage 1
 
 - **Who:** Dev A takes `position`, Dev B takes `movegen`, one commit each. The lead measures the speed.
 - **Does:** time `build/release/chess_bro perft 6` three times and take the median. Mutation runs on `position` and `movegen`. Build `windows` and run `perft 5` with it.
