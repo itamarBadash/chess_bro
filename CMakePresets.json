@@ -1,0 +1,55 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "clang",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++-21" }
+    },
+    {
+      "name": "release",
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-O3 -DNDEBUG",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON"
+      }
+    },
+    {
+      "name": "asan",
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "clang",
+      "cacheVariables": { "CMAKE_CXX_FLAGS": "-O1 -g -fsanitize=thread" }
+    },
+    {
+      "name": "mull",
+      "inherits": "clang",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-O0 -g -grecord-command-line -fprofile-instr-generate -fcoverage-mapping -fpass-plugin=/usr/lib/mull-ir-frontend-21"
+      }
+    },
+    {
+      "name": "windows",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": "Windows",
+        "CMAKE_CXX_COMPILER": "x86_64-w64-mingw32-g++-posix",
+        "CMAKE_CXX_FLAGS": "-O3 -DNDEBUG -Wa,-muse-unaligned-vector-move",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
+        "CMAKE_EXE_LINKER_FLAGS": "-static"
+      }
+    }
+  ]
+}
