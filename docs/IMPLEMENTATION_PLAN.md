@@ -420,7 +420,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes, including `threads` under `tsan`.
 - **Commit:** `Run searches from UCI on their own thread`
 
-### [ ] 2.9 Mutation review of search and UCI
+### [x] 2.9 Mutation review of search and UCI
 
 - **Who:** Dev A takes `search` and `moveorder`, Dev B takes `uci` after 2.10. One commit each.
 - **Does:** mutation runs on `search`, `moveorder` and `uci`. These are reviews, so harmless survivors are expected.
