@@ -54,7 +54,7 @@ There is no fixed strength target. Success is steady, measured improvement.
 4. **Changing a decision.** Decisions here are settled. If one proves wrong, raise it with the user, then update this file in the same commit as the change.
 5. **Explanations.** The user knows C++ but not Rust, and prefers plain language. Walk them through any Rust, such as the training config.
 6. **During implementation:** write the failing test first, and build one stage at a time.
-7. **Who implements:** two dev agents build, and a separate QA agent checks their work. Nothing reaches `main` until QA passes it. Section 5 of `docs/IMPLEMENTATION_PLAN.md` says how.
+7. **Who implements:** two dev agents build, and a separate QA agent checks their work. Nothing reaches `main` until QA passes it, except documents. QA works within a fixed budget, set by the risk of the change. A read-only supervisor can remove work or stop and ask the user, but never add any. Section 5 of `docs/IMPLEMENTATION_PLAN.md` says how.
 
 ## 3. How the engine works, in brief
 

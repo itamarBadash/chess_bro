@@ -8,7 +8,7 @@ This is the order of work for building the engine, from an empty `src/` to stage
 2. Recipes used by many tasks
 3. What the user does
 4. What keeps the laptop busy
-5. The team: two devs and QA
+5. The team: two devs, QA and a supervisor
 6. Stage 1: the rules of chess
 7. Stage 2: an engine that plays
 8. Stage 3: matches
@@ -21,7 +21,7 @@ This is the order of work for building the engine, from an empty `src/` to stage
 **Picking up a task**
 
 1. Read section 2 of DESIGN.md. Its rules apply to every session and every agent.
-2. The work is done by two dev agents and checked by a QA agent. Section 5 says how. The session that starts them is called the **lead**.
+2. The work is done by two dev agents and checked by a QA agent, within limits. Section 5 says how. The session that starts them is called the **lead**.
 3. The lead gives each dev the first unticked task marked for them whose "Needs" are all ticked.
 4. The dev reads the LLD sections the task names, in full, before writing anything, and follows the recipes below.
 5. After QA passes the work, the lead merges it and ticks the box here.
@@ -84,7 +84,7 @@ Work in the `asan` preset. It has asserts on, and catches memory mistakes as the
 - Devs commit only on their own branches. Only the lead changes `main`, and only after QA passes (section 5).
 - **Push only when the user says so.** The lead asks at the end of each stage, and at the backup points in stage 4. Only `main` is pushed.
 
-### Match recipe: from stage 4
+### Match recipe: from task 3.4
 
 1. **Dev:** branch from `main` as `try/<name>`. Write the feature's tests first, run the task check, and commit with the `Bench: N` line.
 2. **QA:** check the commit **before** the match, so hours are not spent on broken code.
@@ -147,7 +147,7 @@ Mutation run times are also unknown until task 1.3. Write the measured time here
 - **During a match or a speed measurement, nothing else may run.** A busy CPU changes the result. Agents may read and write code, but not build or test it.
 - **During data generation or training, building and testing are fine.** Datagen searches a fixed number of positions, so a busy CPU makes it slower but cannot change its data. The 10-minute trial in 5.3 is the exception, because it measures speed.
 
-## 5. The team: two devs and QA
+## 5. The team: two devs, QA and a supervisor
 
 ### Who does what
 
@@ -155,7 +155,8 @@ Mutation run times are also unknown until task 1.3. Write the measured time here
 |---|---|---|
 | **Lead**, the session the user talks to | Hands out tasks, runs matches and other long jobs, merges, ticks boxes, asks the user | Write engine code, or merge without a QA pass |
 | **Dev A** and **Dev B** | Build their tasks, tests first. Fix what QA finds | Touch a file the other dev is working on, or change `main` |
-| **QA** | Checks every task on its own, from the design and the commit | Fix problems, or commit anything |
+| **QA** | Checks each task on its own, from the design and the commit, within the limits below | Fix problems, commit anything, add requirements, or repeat a check that already passed on the same code |
+| **Supervisor** | Decides whether work is needed at all. Can only remove work, or stop and ask the user | Add tasks, write code, merge, or turn a proven failure into a pass |
 
 ### Folders and branches
 
@@ -172,7 +173,8 @@ The last three are Git worktrees, made once by the lead before 1.1: `git worktre
 
 - **Devs** are started once and keep their context from task to task. If one has to be replaced, the new one starts from the task, the LLD and what is in the worktree.
 - **QA is a new agent for every check**, including the second check of the same task. It gets the task, the commit hash and the LLD sections, plus the match log when a match is being checked. It never gets the dev's reasoning.
-- **A new lead session** finds its place from the ticked boxes here, `git branch`, `git worktree list`, and `docs/EXPERIMENTS.md`. It runs `git status` in every worktree, and reads any uncommitted work before doing anything that could change or remove it. Work that has not been merged counts as unchecked, so it goes to QA again.
+- **The supervisor is a new, read-only agent for every call.** "Supervisor" below says when.
+- **A new lead session** finds its place from the ticked boxes here, `git branch`, `git worktree list`, and `docs/EXPERIMENTS.md`. It runs `git status` in every worktree, and reads any uncommitted work before doing anything that could change or remove it. Work that has not been merged counts as unchecked and goes to QA, unless a QA pass is recorded for that exact commit.
 
 ### Working side by side
 
@@ -199,10 +201,36 @@ The first kind can share the machine. The second waits until it is alone, and th
 2. The lead starts a new QA agent on that commit. It judges the work and not the story, so it is not told the dev's explanation.
 3. **Pass:** the lead merges with `git merge --ff-only`. If `main` has moved, the dev rebases first. The lead then looks at what moved, with `git diff --name-only <old base> main`, where the old base is `git merge-base main <the commit QA passed>`:
    - **Only files under `docs/`**, such as ticked boxes: merge, with no second check.
-   - **Anything else:** QA repeats the build and tests on the new commit, and the reading only if there was a conflict.
-4. **Fail:** QA's report goes back to the same dev. They fix it, keep the task as one commit, and QA checks the new commit from the start.
+   - **Anything else:** QA repeats the build and tests on the new commit, and the reading only if there was a conflict. This is a short check.
+4. **Fail:** the lead first calls the supervisor (below). If the failure stands, QA's report goes back to the same dev. They fix it and keep the task as one commit. A new QA agent then checks the fix and whatever it could affect, not the parts that already passed and did not change.
 
-**A QA report** lists each problem with: what is wrong, the file and line, how to see it, and the LLD section or task line it breaks. Each is either **must fix** or **suggestion**. Only a "must fix" fails the check. QA may write a throwaway test to prove a problem and hand it over, but the dev commits it.
+**A QA report** lists each problem with: what is wrong, the file and line, how to see it, and the LLD section or task line it breaks. Each is either **must fix** or **suggestion**. Only a "must fix" fails the check, and it needs proof: a failing test, a run that others can repeat, or the exact design line that is broken. QA may write a throwaway test to prove a problem and hand it over, but the dev commits it.
+
+### How much QA checks
+
+In stage 2, QA made 339 tool calls against the devs' 155. Over stages 1 and 2, 24 of 26 finished checks passed, and the two failures were about missing tests in test-only commits, not bugs in the engine. QA also found the time loss in games without increment. So QA is limited, not removed.
+
+| Check | For | Budget |
+|---|---|---|
+| **Full** | Engine code: rules, search, evaluation, threads, time budget, UCI, table, net. Data. Closing a stage, with its report | 20 minutes and 25 tool calls |
+| **Short** | Scripts, changes to tests only, a match's log row, build and tests repeated after a rebase | 5 minutes and 8 tool calls |
+| **None** | Documents, except the stage report | |
+
+- **Waiting does not count:** time spent on a required long run, such as `slow`, a mutation run or a match, is outside the budget.
+- **Required checks come first.** They are the ones in "What QA checks" below. Put several commands in one call.
+- **When the budget ends, QA stops and lists what it did not check.** It never passes that part silently. The lead does not merge while a required check is missing: a new QA agent runs only what is left.
+- **What may not fit:** the largest check of stage 2 (2.8) took 31 calls, with many tests of QA's own. A script with many failure cases (3.2), and a task that needs threads, mutation and overflow together (6.1), are the likeliest to need that second agent.
+- **At most three suggestions per check.** They do not become tasks by themselves. The lead collects them and decides once, at the end of the stage.
+
+### Supervisor
+
+The lead calls it in three cases:
+
+1. **QA fails something.** Is the failure proven, and does it matter? An unproven one becomes a suggestion.
+2. **An agent goes over its budget, or the same task comes back a second time.** Continue, cut it down, or ask the user?
+3. **A stage ends.** One page: did we keep to the plan, what was wasted, and what to drop from the next stage.
+
+It reads the task, the report and the commit. It does not replace the rule that a task failing QA twice goes to the user.
 
 ### What QA checks
 
@@ -478,14 +506,42 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** all of those behave, and a `--fixed 20` run adds a correct row. Remove the trial rows before committing.
 - **Commit:** `Add match script and results log`
 
-### [ ] 3.3 Prove the script and close stage 3
+### [ ] 3.3 Prove the script
 
 - **Who:** The lead runs it. No dev is needed unless something breaks.
-- **Does:** LLD 11, stage 3 checks 1 and 2, then the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it.
+- **Does:** LLD 11, stage 3 checks 1 and 2.
 - **Laptop:** about 1.5 hours
 - **Needs:** 3.2
-- **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; the Stockfish result is logged; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
+- **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
 - **Commit:** `Record first match results`
+
+### [ ] 3.4 Clock experiment
+
+The script's first real use, because the engine spends its clock too fast.
+
+- **Problem:** about 6% of the remaining clock goes on each move. Measured on build 91866b1 against itself, 10 games at 15+0.15 and 10 at 15+0. With increment, the median clock left was 54% after 10 engine moves, 30% after 20, 11% after 40 and 3% after 60. Without increment it was almost the same. No game was lost on time.
+- **Who:** Dev B builds, the lead runs the matches.
+- **Does:** two candidates, one change per match, with the normal match recipe. Both numbers are starting guesses.
+  1. **Divide by 40 instead of 25** when `movesToGo` is not known. This goes first, for two reasons. In the 100 games of 2.11 the engine made about 55 moves a side after the opening, so 25 is too few. It also shrinks both limits together, so the share of thinking that is thrown away should stay about the same.
+  2. **Lower the hard limit's factor from 5/2 to 3/2.** Second, because the search discards a depth it cannot finish: a lower hard limit alone cuts off more depths, and that time is lost. Build it on `main` as it is after the first match.
+- **Files:** `timebudget.cpp`, `tests/test_timebudget.cpp`, LLD 8 in the same commit
+- **Tests first:** LLD 8, tests 1-5, with the hand-worked numbers of test 1 changed first
+- **Also log**, in the row's note: median clock left after 20 and 40 engine moves for both versions, worked out from the move times in the PGN.
+- **Laptop:** 1 to 10 hours per match, like any small change (section 4)
+- **Needs:** 3.3
+- **Done when:** both matches are logged, and each change that passed is merged. The bench total is unchanged, because bench has no clock. If neither passes, keep the current formula and say so in the stage report.
+- **Commit:** `Spread the clock over more moves` and `Lower the hard time limit`, on branches `try/clock-divisor` and `try/clock-hard`
+
+Row 18 in stage 4 and the time group in 6.4 still come on top of the result.
+
+### [ ] 3.5 Close stage 3
+
+- **Who:** The lead
+- **Does:** the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it. Compare the numbers in "How much QA checks" with stage 3's, to see whether the limits and the supervisor helped.
+- **Laptop:** 10 minutes per level
+- **Needs:** 3.4
+- **Done when:** the Stockfish result is logged, and the report has the comparison.
+- **Commit:** `Finish stage 3`
 - **User:** approves the push.
 
 ## 9. Stage 4: getting stronger
