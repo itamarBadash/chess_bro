@@ -291,7 +291,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** task check passes. Test 9 waits for 1.7, because random games need a move generator.
 - **Commit:** `Add playing moves and the null move`
 
-### [ ] 1.6 Movegen
+### [x] 1.6 Movegen
 
 - **Who:** Dev B, alongside 1.5.
 - **Builds:** `MoveList`, `generate`, `generateLegal`, `isNoisy`.
