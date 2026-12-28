@@ -370,7 +370,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes.
 - **Commit:** `Add fixed-depth alpha-beta search`
 
-### [ ] 2.4 Search: quiescence and draws
+### [x] 2.4 Search: quiescence and draws
 
 - **Who:** Dev A, alongside 2.7.
 - **Builds:** `quiesce`, and the repetition, 50-move and material checks.
@@ -522,7 +522,7 @@ Every row of the LLD 13 table is one task, **in that order**, using the match re
 - **Who:** Dev A. Dev B finishes 4.6a.
 - **Builds:** "Use in search" in LLD 12; `Features`; the `Hash` option; `hashfull`; `main` owning `Table`. The Table move goes in through the "move to try first" input from 2.6, so this task does **not** edit `moveorder`, which Dev B has in 4.6a. If that input turns out not to be enough, wait until 4.6a is merged.
 - **Files:** `search.h/.cpp`, `uci.h/.cpp`, `bench.h/.cpp`, `main.cpp`
-- **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8
+- **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8. Also a search that really reaches `MaxPly`, for example in a blocked pawn ending: no test could before, because without Table a line that long takes far too long.
 - **Needs:** 4.1
 - **Done when:** LLD 9 test 8 still passes with all `Features` off, and the match passes.
 - **Commit:** `Use the transposition table in search`

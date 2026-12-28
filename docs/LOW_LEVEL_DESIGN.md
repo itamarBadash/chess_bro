@@ -450,7 +450,7 @@ Steps for stage 2:
 2. **In check:** search all moves. If none is legal, return `-Mate + ply`.
 3. **Not in check:** the evaluation is a score we can already have ("stand pat"). If it reaches `beta`, return it. Otherwise raise `alpha` to it and search only noisy moves.
 
-It does not detect stalemate, which would cost too much for how rarely it matters. It always ends: one side can only make noisy moves, and there are finitely many.
+It does not detect stalemate, which would cost too much for how rarely it matters. It always ends. Without checks, only noisy moves are searched, and there are finitely many. A run of checks answered by checks ends through the draw rules or `MaxPly`.
 
 ### Stopping
 
