@@ -41,6 +41,7 @@ One short section per stage, newest last. The lead writes it when a stage closes
 **What was checked, and how**
 
 - **Full games:** 100 games of the engine against itself at 8 seconds plus 0.08 per move, 18 at once. All ended by the rules: 75 by checkmate, 25 drawn. No illegal move, crash or loss on time. QA replayed all 12,638 half-moves with its own rules and agreed with every one. This says nothing about strength, which is first measured in stage 3.
+- **A game against a person:** a friend of the user, rated about 2300, played one full game against chess_bro, and chess_bro won, though it was low on time by the end. One game says nothing reliable about strength.
 - **UCI:** the compliance check of `fastchess`, the outside program that runs our matches, passes.
 - **The search:** QA wrote its own simple searches and compared more than 100,000 scores with ours, with no differences. *
 - **Move ordering:** the scores are the same with and without it, in more than 3,000 comparisons. *
@@ -69,12 +70,15 @@ One short section per stage, newest last. The lead writes it when a stage closes
 - **Times above 1,000,000,000 ms (about 11 days) count as that value**, so that no sum can overflow.
 - **Each stage ends with a report like this one, and QA checks every engine task for overflow.**
 - **The engine may lose on time in very long games with no extra time per move.** Below about 31 ms on the clock, a move costs slightly more than its budget. QA saw it three times, in games with one second or less per side. An adjustable margin, `Move Overhead`, is planned before the Lichess bot (6.5).
+- **QA has limits.** The depth of a check follows the risk of the change, with a fixed budget of time and tool calls. A "must fix" needs proof. Documents get no check, except the stage report.
+- **A supervisor** can remove work, or stop and ask the user, but never add any.
+- **Stage 3 gets a clock experiment** (3.4), because the engine spends its clock too fast.
 
 Where the low-level design left small things open, the lead settled them and wrote them there, such as the range of `perft N` and what counts as a bad number after `go`.
 
 **Left open**
 
-- The user's own full game in a Windows chess app.
+- The engine spends about 6% of its remaining clock on each move. In 10 games against itself with increment, a median of 11% was left after 40 moves, and 10 games without increment were almost the same. None of the 20 was lost on time. Task 3.4 tries two changes.
 - `chess_bro go` or `go infinite` typed on the command line never ends by itself, because no `stop` can arrive. Chess apps are not affected.
 - After 65,535 half-moves without a capture or pawn move in one `position` command, the 50-move count starts again from 0. No real game gets there.
 - Two safety stops for extremely long lines cannot be tested before stage 4. The plan says where each gets its test.

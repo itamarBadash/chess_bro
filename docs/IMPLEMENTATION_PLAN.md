@@ -475,12 +475,12 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** compliance passes; no game ends by illegal move, crash or time loss.
 - **Commit:** one per fix, or just tick this box with the next commit
 
-### [ ] 2.12 Close stage 2
+### [x] 2.12 Close stage 2
 
 - **Who:** The lead and the user. Dev B fixes any Windows problem.
 - **Does:** build `windows`, and check its `bench` total equals the Linux one. QA makes one overflow check (section 5) of the parts merged before that rule: `position`, `movegen`, `evaluate`, `timebudget`, 2.3 and 2.7. Write the stage report (section 5), and have QA check it.
 - **Needs:** 2.11
-- **Done when:** the user has played a full game in a Windows chess app without trouble.
+- **Done when:** the user has played a full game in a Windows chess app without trouble. A friend of the user played a full game instead, and the user accepted that.
 - **Commit:** `Finish stage 2`
 - **User:** installs the app, adds `build/windows/chess_bro.exe`, plays, approves the push. If the app cannot open the WSL path, copy the `.exe` to a Windows folder.
 
