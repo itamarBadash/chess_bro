@@ -1,0 +1,12 @@
+mutators:
+  - cxx_default
+  - cxx_bitwise
+  - cxx_bitwise_assignment
+  - cxx_arithmetic_assignment
+  - cxx_remove_void_call
+includePaths:
+  - src/.*
+excludePaths:
+  - src/evaluate\.cpp
+  - src/shortcuts\.h
+  - src/main\.cpp

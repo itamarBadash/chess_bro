@@ -20,6 +20,11 @@ TEST_CASE("move packing round trip for every field") {
                     REQUIRE(m.promotion() == promotion);
                 }
 
+    CHECK(Normal == 0);
+    CHECK(Promotion == 1);
+    CHECK(EnPassant == 2);
+    CHECK(Castling == 3);
+
     // The bit layout itself: from 0-5, to 6-11, promotion 12-13, kind 14-15.
     CHECK(makeMove(63, 0).raw == 0x003F);
     CHECK(makeMove(0, 63).raw == 0x0FC0);
@@ -27,7 +32,13 @@ TEST_CASE("move packing round trip for every field") {
     CHECK(makeMove(0, 0, Castling).raw == 0xC000);
 }
 
+TEST_CASE("NoSquare is just past h8") {
+    CHECK(NoSquare == 64);
+}
+
 TEST_CASE("score constants do not overlap") {
+    CHECK(Infinite == 32000);
+    CHECK(NoScore == 32001);
     CHECK(Mate == 31000);
     CHECK(MaxPly == 128);
     CHECK(MateBound == Mate - MaxPly);
@@ -44,6 +55,17 @@ TEST_CASE("toText: a normal move") {
 
 TEST_CASE("toText: a promotion") {
     CHECK(toText(makeMove(52, 60, Promotion, Queen)) == "e7e8q");
+    CHECK(toText(makeMove(52, 60, Promotion, Rook)) == "e7e8r");
+    CHECK(toText(makeMove(52, 60, Promotion, Bishop)) == "e7e8b");
+    CHECK(toText(makeMove(52, 60, Promotion, Knight)) == "e7e8n");
+}
+
+TEST_CASE("toText: castling is the king's move") {
+    CHECK(toText(makeMove(4, 6, Castling)) == "e1g1");
+}
+
+TEST_CASE("toText: en passant") {
+    CHECK(toText(makeMove(36, 43, EnPassant)) == "e5d6");
 }
 
 TEST_CASE("toText: no move") {

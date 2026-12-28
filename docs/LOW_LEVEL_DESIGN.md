@@ -1035,7 +1035,10 @@ excludePaths:
   - src/main\.cpp
 ```
 
-`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config and points `MULL_CONFIG` to it.
+`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache --include-not-covered build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config and points `MULL_CONFIG` to it.
+
+- `--include-not-covered`: without it, code that no test runs is silently skipped. "Not Covered" counts as a survivor.
+- `--no-cache`: without it, old results are reused even after the tests change.
 
 | Part | Investigate every survivor | Review only |
 |---|---|---|
