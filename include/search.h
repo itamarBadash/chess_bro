@@ -61,6 +61,7 @@ private:
     Frame frames[MaxPly + 1];         // one per half-move
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
     int rootIndex;                    // where the root is in `keys`
+    Move rootBest;                    // from the previous depth, to try first
     std::uint64_t nodes, nodeLimit;
     int selDepth;         // deepest half-move reached
     std::int64_t hardMs;  // stop in the middle once this much time has passed

@@ -560,4 +560,27 @@ TEST_CASE("the largest and smallest limits are safe") {
     }
 }
 
+TEST_CASE("move ordering saves work, in the main search and in quiescence") {
+    CHECK(searchTo(5, Position::start()).result.nodes < 156'387);  // the count without any ordering
+    Limits limits;
+    limits.nodes = 50'000;
+    // Without ordering in quiescence, depth 1 takes 5.5 million positions here.
+    limits.depth = 1;
+    const Position captures = fromFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
+    CHECK(searchWith(*std::make_unique<Searcher>(), captures, limits).result.depth == 1);
+    // Without ordering below the root in the main search, depth 3 takes 139,000 here.
+    limits.depth = 3;
+    const Position pins = fromFen("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10");
+    CHECK(searchWith(*std::make_unique<Searcher>(), pins, limits).result.depth == 3);
+}
+
+TEST_CASE("the previous best move is tried first at the root") {
+    // Depth 1 likes a1a7, the rook on its best rank. At depth 2 every line reaches the 50-move draw, and the first
+    // of equal moves is kept. a1a7 is generated long after a1b1.
+    const Outcome outcome = searchTo(2, fromFen("7k/8/8/8/3K4/8/8/R7 w - - 98 90"));
+    CHECK(toText(outcome.infos[0].line[0]) == "a1a7");
+    CHECK(toText(outcome.infos[1].line[0]) == "a1a7");
+    CHECK(outcome.infos[1].score == 0);
+}
+
 TEST_SUITE_END();

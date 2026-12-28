@@ -2,6 +2,7 @@
 
 #include "evaluate.h"
 #include "movegen.h"
+#include "moveorder.h"
 #include "timebudget.h"
 
 #include <algorithm>
@@ -38,6 +39,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     start = limits.start;
     stopRequest = &stop;
     stopped = false;
+    rootBest = Move{};
     MoveList legal;
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
@@ -48,7 +50,8 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
         const int score = search(root, depth, -Infinite, Infinite, 0);
         if (stopped) break;  // discard this depth
         const Frame& frame = frames[0];
-        result = {frame.line[0], score, depth, nodes};
+        rootBest = frame.line[0];
+        result = {rootBest, score, depth, nodes};
         onInfo({depth, selDepth, score, nodes, elapsedMs(), 0, {frame.line, frame.line + frame.lineLength}});
         if (elapsedMs() >= budget.softMs) break;
     }
@@ -104,9 +107,11 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
 
     MoveList moves;
     generate(pos, Gen::All, moves);
+    int scores[256];
+    scoreMoves(pos, moves, ply == 0 ? rootBest : Move{}, scores);
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
-        const Move m = moves.moves[i];
+        const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
@@ -140,8 +145,10 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
 
     MoveList moves;
     generate(pos, inCheck ? Gen::All : Gen::Noisy, moves);
+    int scores[256];
+    scoreMoves(pos, moves, Move{}, scores);
     for (int i = 0; i < moves.size; ++i) {
-        const Move m = moves.moves[i];
+        const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -quiesce(next, -beta, -alpha, ply + 1);
