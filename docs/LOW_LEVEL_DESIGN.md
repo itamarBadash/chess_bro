@@ -521,7 +521,7 @@ Lines are split on spaces, and a trailing `\r` is removed. Unknown commands are 
 | `setoption name N value V` | Stop and join; check the range; apply. Names ignore case |
 | `quit`, end of input | Stop, join, return |
 | `perft N [fen]` | Each root move with its count, then total, time and speed. `N` is from 1 to 12. Without a FEN, it uses the current position |
-| `bench [depth]` | See below |
+| `bench [depth]` | See below. `depth` is from 1 to 127 |
 | `d` | Board, FEN, fingerprint in hex, evaluation |
 | `datagen ...` [S5] | See section 15 |
 

@@ -40,16 +40,16 @@ One short section per stage, newest last. The lead writes it when a stage closes
 
 **What was checked, and how**
 
-- **Full games:** 100 games of the engine against itself at 8 seconds plus 0.08 per move, 18 at once. All ended by the rules: 75 by checkmate, 25 drawn. No illegal move, crash or loss on time.
-- **UCI:** fastchess's compliance check passes.
+- **Full games:** 100 games of the engine against itself at 8 seconds plus 0.08 per move, 18 at once. All ended by the rules: 75 by checkmate, 25 drawn. No illegal move, crash or loss on time. QA replayed all 12,638 half-moves with its own rules and agreed with every one. This says nothing about strength, which is first measured in stage 3.
+- **UCI:** the compliance check of `fastchess`, the outside program that runs our matches, passes.
 - **The search:** QA wrote its own simple searches and compared more than 100,000 scores with ours, with no differences. *
 - **Move ordering:** the scores are the same with and without it, in more than 3,000 comparisons. *
 - **The time budget:** 12.7 billion combinations against separate arithmetic, with no differences. *
-- **Thinking and listening at once:** about 34,000 `go` commands in random order with `stop` and others. Each got exactly one answer, and ThreadSanitizer is clean. *
+- **Thinking and listening at once:** about 34,000 `go` commands (the one that starts a search) in random order with `stop` and others. Each got exactly one answer, and ThreadSanitizer is clean. *
 - **Bad input:** broken commands and 15 MB of random bytes never crashed it. *
-- **Overflow:** QA went through every number a caller can influence, in all code from stages 1 and 2. Nothing had to be fixed. *
-- **The tests themselves:** after the last tests, the mutation tool's small breaks were caught in 89% of cases in search, 90% in move ordering and 74% in UCI. Every other one was read. They change nothing, are caught by test suites the tool does not run, are wrongly reported by the tool, differ only in one exact millisecond, or cannot be reached before stage 4.
-- **Windows:** the Windows program gives the same `bench` total as Linux.
+- **Overflow:** QA went through every number a caller can influence, in all code from stages 1 and 2. No bug was found in finished code. It led to the time cap below, and to one known limit under "Left open". *
+- **The tests themselves:** after the last tests, the mutation tool's small breaks were caught in 89% of cases in search, 90% in move ordering, 74% in UCI and all of them in the time budget. Every other one was read. They change nothing, are caught by test suites the tool does not run, are wrongly reported by the tool, differ only in one exact millisecond, or cannot be reached before stage 4.
+- **Windows:** the Windows program gives the same `bench` total as Linux. Like the Linux one, it needs a processor with AVX2 and BMI2, which most PCs since about 2015 have.
 
 **Numbers**
 
@@ -78,4 +78,4 @@ Where the low-level design left small things open, the lead settled them and wro
 - `chess_bro go` or `go infinite` typed on the command line never ends by itself, because no `stop` can arrive. Chess apps are not affected.
 - After 65,535 half-moves without a capture or pawn move in one `position` command, the 50-move count starts again from 0. No real game gets there.
 - Two safety stops for extremely long lines cannot be tested before stage 4. The plan says where each gets its test.
-- WSL also restarted by itself once during this stage, between 13:15 and 13:30, with nothing running in it. With a small program keeping it busy, it has not happened again. That points to WSL shutting itself down when idle, but it is not proven. The cause must be known before the long matches of stage 3.
+- WSL also restarted by itself once during this stage, between 13:15 and 13:30, with nothing running in it. With a small program keeping it busy, it has not happened again (the restart at 15:49 was the user's own reboot). That points to WSL shutting itself down when idle, but it is not proven. The cause must be known before the long matches of stage 3.
