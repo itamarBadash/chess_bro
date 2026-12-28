@@ -211,6 +211,58 @@ TEST_CASE("too little material is a draw") {
     for (int depth = 1; depth <= 2; ++depth) CHECK(searchTo(depth, pos).result.score == 0);
 }
 
+TEST_CASE("a root that is already a draw is still searched") {
+    const SearchResult capture = searchTo(1, fromFen("6k1/8/8/3q4/8/8/8/3R2K1 w - - 1000 600")).result;
+    CHECK(toText(capture.best) == "d1d5");
+    CHECK(capture.score == 500);
+    // Every move is quiet, so all of them draw.
+    const SearchResult quiet = searchTo(1, fromFen("7k/8/8/8/3K4/8/8/R7 w - - 1000 600")).result;
+    CHECK(quiet.best != Move{});
+    CHECK(quiet.score == 0);
+}
+
+TEST_CASE("a repetition can be 6 half-moves apart") {
+    // Both kings walk in a triangle. Black is a rook down, and g7h8 makes the third occurrence.
+    Position pos = fromFen("7k/8/8/8/8/3R4/8/K7 w - - 0 1");
+    const Move triangle[] = {makeMove(0, 1), makeMove(63, 62), makeMove(1, 9),
+                             makeMove(62, 54), makeMove(9, 0), makeMove(54, 63)};
+    std::vector<std::uint64_t> keys;
+    for (int i = 0; i < 11; ++i) {
+        keys.push_back(pos.key());
+        pos.play(triangle[i % 6]);
+    }
+    const SearchResult result = searchTo(1, pos, keys).result;
+    CHECK(toText(result.best) == "g7h8");
+    CHECK(result.score == 0);
+}
+
+TEST_CASE("the position just before the root counts as before the root") {
+    // The white king can only step between g1 and h1. So a8b8 h1g1 b8a8 goes back to the position before g1h1.
+    // That is only its second occurrence, so Black, a bishop down, does not get a draw.
+    Position pos = fromFen("k7/1p1p1p1p/1P1P1P1P/8/8/p1p1p1p1/P1P1P1P1/5BK1 w - - 0 1");
+    const std::vector<std::uint64_t> keys = {pos.key()};
+    pos.play(makeMove(6, 7));
+    CHECK(searchTo(3, pos, keys).result.score == -305);  // bishop 315, king on g1 -20, king on c8 -10
+}
+
+TEST_CASE("the best line goes on through quiescence") {
+    // The check on g4 is answered at once, and g8f7 is the only move that keeps e6.
+    const std::vector<Move> line = searchTo(1, fromFen("6k1/8/4p3/3p4/8/8/8/3Q2K1 w - - 0 1")).infos.back().line;
+    REQUIRE(line.size() == 2);
+    CHECK(toText(line[0]) == "d1g4");
+    CHECK(toText(line[1]) == "g8f7");
+}
+
+TEST_CASE("position count and deepest half-move, worked out by hand") {
+    // The root, its 4 moves, and e5e4 after e3e4: 6 positions, the last one 2 half-moves deep.
+    const Outcome outcome = searchTo(1, fromFen("8/8/8/4k3/8/4P3/8/K7 w - - 0 1"));
+    CHECK(outcome.result.nodes == 6);
+    CHECK(outcome.infos.back().nodes == 6);
+    CHECK(outcome.infos.back().selDepth == 2);
+    CHECK(toText(outcome.result.best) == "a1b2");
+    CHECK(outcome.result.score == 65);  // pawn 105, king on b2 -10, king on e5 30
+}
+
 TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
     const Position first = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
     const Position second = Position::start();
