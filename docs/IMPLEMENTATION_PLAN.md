@@ -390,7 +390,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes.
 - **Commit:** `Add search limits and stopping`
 
-### [ ] 2.6 Simple move ordering
+### [x] 2.6 Simple move ordering
 
 - **Who:** Dev A, alongside 2.8.
 - **Builds:** "Simple move ordering" in LLD 9. The scoring function takes "the move to try first" as an input that may be "no move", and ignores it if it is not in the list. For now only the root passes one.

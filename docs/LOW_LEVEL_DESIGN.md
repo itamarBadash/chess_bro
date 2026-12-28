@@ -460,7 +460,7 @@ It does not detect stalemate, which would cost too much for how rarely it matter
 ### Simple move ordering [S2]
 
 1. At the root, the best move from the previous depth.
-2. Noisy moves by `16 * (value of captured piece + promotion gain) - type of moving piece`, highest first. Values are 100, 300, 300, 500, 900 **(P)**.
+2. Noisy moves by `16 * (value of captured piece + promotion gain) - type of moving piece`, highest first. The promotion gain is the new piece's value minus the pawn's. Values are 100, 300, 300, 500, 900 **(P)**.
 3. Quiet moves in generated order.
 
 Moves are picked by repeatedly selecting the highest remaining score. Ties go to the earlier generated move, so results repeat exactly.
