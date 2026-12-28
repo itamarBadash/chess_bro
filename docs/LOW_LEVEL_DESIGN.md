@@ -98,6 +98,28 @@ CTest registers two entries: `unit` (everything except `slow`) and `slow`.
 
 **Checked already:** embedding a file under both compilers, the size check, all three sanitizers, a static Windows program running from WSL, and Mull limited to one suite all work on this machine.
 
+### Check script and CI
+
+`tools/check.sh [--slow] [--windows] [--bench N]` runs the checks that every commit must pass, on the folder as it is:
+
+| Check | When |
+|---|---|
+| Build `asan`, `release` and `tsan` | Always |
+| `unit` in `asan` and `release`, suite `threads` in `tsan` | Always |
+| `bench` in `release`, and print its total | Always. With `--bench N`, any total other than N fails |
+| Suite `slow` in `release` | `--slow` |
+| Build `windows` | `--windows` |
+
+- It prints the commit, whether there are uncommitted or untracked files, one line per check, and `PASS` or `FAIL` last. After a failure the other checks still run. Full output is in `build/check/`.
+- `PASS` needs every check on the list to have run and passed. A test run in which no test ran counts as failed.
+- With uncommitted changes, the last line says so. If the commit or any file changes during the run, the result is `FAIL`.
+- It takes the shared lock itself, without waiting, so it is not called through `flock`. It also keeps itself to 10 cores.
+- It first checks that the CPU can run `x86-64-v3` programs.
+- It exits 0 for `PASS`, 1 for `FAIL`, and 2 if it could not start.
+- It runs no mutation runs, matches or speed measurements.
+
+`.github/workflows/check.yml` calls `tools/check.sh --slow --windows` on every push and pull request, on GitHub's `ubuntu-26.04` machine. The list of checks is only in the script. The workflow has no secrets and can only read the repository.
+
 ## 3. Basic types
 
 ```cpp

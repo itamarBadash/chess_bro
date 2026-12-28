@@ -1,0 +1,22 @@
+name: Check
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The packages of DESIGN.md section 9. CMake is already on the runner.
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix
+      # The list of checks is in the script and nowhere else.
+      - name: Check
+        run: tools/check.sh --slow --windows
