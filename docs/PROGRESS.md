@@ -33,3 +33,49 @@ One short section per stage, newest last. The lead writes it when a stage closes
 
 - Two small test gaps, in the "too little material" rule and in reading en passant squares. The code was right. Closed at the start of stage 2.
 - WSL restarted by itself a few times. The cause must be known before the long matches of stage 3.
+
+## Stage 2: an engine that plays (28 December 2026)
+
+**What was built.** The engine can now play whole games. The new parts are a simple evaluation (what the pieces are worth and how well they stand), the search with its draw rules, move ordering, the time budget, and UCI, the language chess apps speak. There is also `bench`, which searches 14 fixed positions and prints how many positions it visited. A change meant only to make the engine faster must not alter that number.
+
+**What was checked, and how**
+
+- **Full games:** 100 games of the engine against itself at 8 seconds plus 0.08 per move, 18 at once. All ended by the rules: 75 by checkmate, 25 drawn. No illegal move, crash or loss on time.
+- **UCI:** fastchess's compliance check passes.
+- **The search:** QA wrote its own simple searches and compared more than 100,000 scores with ours, with no differences. *
+- **Move ordering:** the scores are the same with and without it, in more than 3,000 comparisons. *
+- **The time budget:** 12.7 billion combinations against separate arithmetic, with no differences. *
+- **Thinking and listening at once:** about 34,000 `go` commands in random order with `stop` and others. Each got exactly one answer, and ThreadSanitizer is clean. *
+- **Bad input:** broken commands and 15 MB of random bytes never crashed it. *
+- **Overflow:** QA went through every number a caller can influence, in all code from stages 1 and 2. Nothing had to be fixed. *
+- **The tests themselves:** after the last tests, the mutation tool's small breaks were caught in 89% of cases in search, 90% in move ordering and 74% in UCI. Every other one was read. They change nothing, are caught by test suites the tool does not run, are wrongly reported by the tool, differ only in one exact millisecond, or cannot be reached before stage 4.
+- **Windows:** the Windows program gives the same `bench` total as Linux.
+
+**Numbers**
+
+| What | Result |
+|---|---|
+| `bench` total | 1,715,701 positions |
+| `bench` speed, one core, median | Linux 7.33 million positions a second (5 runs), Windows 5.18 million (3 runs) |
+| Work saved by move ordering, start position at depth 5 | from 156,387 positions to 94,281 * |
+| Longest overrun of a time limit | 0.89 ms, or 11.9 ms on a very busy computer. The margin is 30 ms * |
+| Test cases | 157 |
+
+\* From QA's checks of the single tasks, not repeated at the end of the stage.
+
+**Design changes the user approved**
+
+- **Headers live in `include/`**, not in `src/`.
+- **Times above 1,000,000,000 ms (about 11 days) count as that value**, so that no sum can overflow.
+- **Each stage ends with a report like this one, and QA checks every engine task for overflow.**
+- **The engine may lose on time in very long games with no extra time per move.** Below about 31 ms on the clock, a move costs slightly more than its budget. QA saw it three times, in games with one second or less per side. An adjustable margin, `Move Overhead`, is planned before the Lichess bot (6.5).
+
+Where the low-level design left small things open, the lead settled them and wrote them there, such as the range of `perft N` and what counts as a bad number after `go`.
+
+**Left open**
+
+- The user's own full game in a Windows chess app.
+- `chess_bro go` or `go infinite` typed on the command line never ends by itself, because no `stop` can arrive. Chess apps are not affected.
+- After 65,535 half-moves without a capture or pawn move in one `position` command, the 50-move count starts again from 0. No real game gets there.
+- Two safety stops for extremely long lines cannot be tested before stage 4. The plan says where each gets its test.
+- WSL also restarted by itself once during this stage, between 13:15 and 13:30, with nothing running in it. With a small program keeping it busy, it has not happened again. That points to WSL shutting itself down when idle, but it is not proven. The cause must be known before the long matches of stage 3.

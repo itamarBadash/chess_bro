@@ -438,7 +438,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** `build/release/chess_bro bench` twice, and once in `asan`, all give the same total.
 - **Commit:** `Add bench`, with the first `Bench: N` line
 
-### [ ] 2.11 Automatic checks of the whole engine
+### [x] 2.11 Automatic checks of the whole engine
 
 - **Who:** The lead runs it. A problem goes to the dev who wrote that file.
 - **Does:** `fastchess --compliance build/release/chess_bro`, then 100 games of the engine against itself at `8+0.08`, 18 at once. Download the opening book named in LLD 11 to `build/` for this, so that the games differ. It is committed in 3.1.
