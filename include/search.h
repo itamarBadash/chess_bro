@@ -50,8 +50,14 @@ public:
 
 private:
     int search(const Position& pos, int depth, int alpha, int beta, int ply);
+    int quiesce(const Position& pos, int alpha, int beta, int ply);
+    void enterNode(const Position& pos, int ply);
+    bool isDraw(const Position& pos, int ply) const;
+    void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
 
-    Frame frames[MaxPly + 1];  // one per half-move
+    Frame frames[MaxPly + 1];         // one per half-move
+    std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
+    int rootIndex;                    // where the root is in `keys`
     std::uint64_t nodes;
     int selDepth;  // deepest half-move reached
 };

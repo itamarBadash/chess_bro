@@ -1,11 +1,14 @@
 #include "search.h"
 
+#include "evaluate.h"
 #include "random_games.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <atomic>
+#include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,14 +30,19 @@ struct Outcome {
     std::vector<SearchInfo> infos;  // one for each finished depth
 };
 
-static Outcome searchTo(int depth, const Position& pos) {
+static Outcome searchTo(Searcher& searcher, int depth, const Position& pos,
+                        const std::vector<std::uint64_t>& earlierKeys = {}) {
     Outcome outcome;
     Limits limits;
     limits.depth = depth;
     const std::atomic<bool> stop = false;
-    outcome.result = std::make_unique<Searcher>()->run(
-        pos, {}, limits, stop, [&](const SearchInfo& info) { outcome.infos.push_back(info); });
+    outcome.result = searcher.run(pos, earlierKeys, limits, stop,
+                                  [&](const SearchInfo& info) { outcome.infos.push_back(info); });
     return outcome;
+}
+
+static Outcome searchTo(int depth, const Position& pos, const std::vector<std::uint64_t>& earlierKeys = {}) {
+    return searchTo(*std::make_unique<Searcher>(), depth, pos, earlierKeys);
 }
 
 TEST_CASE("mate in 1") {
@@ -90,7 +98,7 @@ TEST_CASE("stalemate below the root scores 0") {
 TEST_CASE("every depth is reported once, with a best line of legal moves") {
     const struct { std::string fen; int depth; } cases[] = {
         {Position::start().toFen(), 4},
-        {"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3},
+        {"r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3", 3},
         {"8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4},
         {"7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 5},
     };
@@ -129,6 +137,167 @@ TEST_CASE("the best line goes all the way to the mate") {
     generateLegal(pos, legal);
     CHECK(legal.size == 0);
     CHECK(pos.inCheck());
+}
+
+TEST_CASE("captures are followed to the end before a position is judged") {
+    const Position freeQueen = fromFen("6k1/8/8/3q4/8/8/8/3R2K1 w - - 0 1");
+    CHECK(toText(searchTo(1, freeQueen).result.best) == "d1d5");
+    CHECK(searchTo(1, freeQueen).result.score > 400);
+    const Position defendedPawn = fromFen("6k1/8/4p3/3p4/8/8/8/3Q2K1 w - - 0 1");
+    CHECK(toText(searchTo(1, defendedPawn).result.best) != "d1d5");
+    CHECK(searchTo(1, defendedPawn).result.score > 600);
+}
+
+
+TEST_CASE("a losing side finds a perpetual check") {
+    // h5e8 g8h7 e8h5 h7g8 brings the position back. Otherwise Black mates or stays far ahead.
+    const Position pos = fromFen("6k1/6p1/8/7Q/8/8/rr6/7K w - - 0 1");
+    const SearchResult result = searchTo(4, pos).result;
+    CHECK(toText(result.best) == "h5e8");
+    CHECK(result.score == 0);
+    CHECK(searchTo(4, swapColors(pos)).result.score == 0);
+}
+
+TEST_CASE("a position from before the root must occur twice to make a draw") {
+    // Black is a queen down, and only f6g8 goes back to an earlier position.
+    Position pos = fromFen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    std::vector<std::uint64_t> keys;
+    auto shuffle = [&](std::initializer_list<Move> moves) {
+        for (const Move m : moves) {
+            keys.push_back(pos.key());
+            pos.play(m);
+        }
+    };
+    const Move g1f3 = makeMove(6, 21), g8f6 = makeMove(62, 45), f3g1 = makeMove(21, 6), f6g8 = makeMove(45, 62);
+
+    shuffle({g1f3, g8f6, f3g1});
+    for (int depth = 1; depth <= 2; ++depth) CHECK(searchTo(depth, pos, keys).result.score < -500);
+    shuffle({f6g8, g1f3, g8f6, f3g1});
+    for (int depth = 1; depth <= 2; ++depth) {
+        const SearchResult result = searchTo(depth, pos, keys).result;
+        CHECK(toText(result.best) == "f6g8");
+        CHECK(result.score == 0);
+    }
+}
+
+
+TEST_CASE("a very deep limit never goes past MaxPly") {
+    // Locked pawns leave g1 and h1 to the white king and the back rank to the black one, so every line soon repeats.
+    const Outcome outcome = searchTo(1000, fromFen("k7/1p1p1p1p/1P1P1P1P/8/8/p1p1p1p1/P1P1P1P1/5BK1 b - - 0 1"));
+    CHECK(outcome.result.depth == MaxPly - 1);
+    CHECK(outcome.infos.size() == MaxPly - 1);
+    CHECK(outcome.infos.back().selDepth > 10);
+    for (const SearchInfo& info : outcome.infos) {
+        CHECK(info.selDepth <= MaxPly);
+        CHECK(info.line.size() <= MaxPly);
+    }
+}
+
+TEST_CASE("50 moves without progress is a draw, except when it is checkmate") {
+    for (int depth = 1; depth <= 2; ++depth) {
+        CAPTURE(depth);
+        // Every move is quiet, and a1a8 gives a check that is not mate.
+        CHECK(searchTo(depth, fromFen("7k/8/8/8/3K4/8/8/R7 w - - 97 90")).result.score > 400);
+        CHECK(searchTo(depth, fromFen("7k/8/8/8/3K4/8/8/R7 w - - 99 90")).result.score == 0);
+        // a1a8 is mate.
+        CHECK(searchTo(depth, fromFen("7k/8/6K1/8/8/8/8/R7 w - - 99 90")).result.score == Mate - 1);
+    }
+}
+
+
+TEST_CASE("too little material is a draw") {
+    // Black is behind, but d5e4 takes the last pawn.
+    const Position pos = fromFen("8/8/8/3k4/4P3/8/8/B3K3 b - - 0 1");
+    for (int depth = 1; depth <= 2; ++depth) CHECK(searchTo(depth, pos).result.score == 0);
+}
+
+TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
+    const Position first = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
+    const Position second = Position::start();
+    const auto used = std::make_unique<Searcher>();
+    searchTo(*used, 4, first, {second.key(), second.key()});
+    const Outcome again = searchTo(*used, 3, second), fresh = searchTo(3, second);
+    REQUIRE(again.infos.size() == fresh.infos.size());
+    for (std::size_t i = 0; i < fresh.infos.size(); ++i) {
+        CAPTURE(i);
+        CHECK(again.infos[i].line == fresh.infos[i].line);
+        CHECK(again.infos[i].score == fresh.infos[i].score);
+        CHECK(again.infos[i].nodes == fresh.infos[i].nodes);
+        CHECK(again.infos[i].selDepth == fresh.infos[i].selDepth);
+    }
+}
+
+// The plain rules of the search, with nothing skipped. Shares no code with it.
+struct Minimax {
+    std::vector<std::uint64_t> keys;  // of every position in the current line
+
+    int search(const Position& pos, int depth) {
+        keys.push_back(pos.key());
+        const int score = scoreOf(pos, depth);
+        keys.pop_back();
+        return score;
+    }
+
+private:
+    int scoreOf(const Position& pos, int depth) {
+        const int ply = int(keys.size()) - 1;
+        const bool inCheck = pos.inCheck();
+        MoveList legal;
+        generateLegal(pos, legal);
+        if (legal.size == 0 && inCheck) return -Mate + ply;
+        if (ply > 0) {
+            if (pos.insufficientMaterial() || pos.halfmove() >= 100) return 0;
+            if (std::count(keys.begin(), keys.end(), pos.key()) > 1) return 0;
+        }
+        if (ply == MaxPly) return evaluate(pos);
+        if (depth > 0 && legal.size == 0) return 0;
+
+        const bool quiet = depth <= 0 && !inCheck;
+        int best = quiet ? evaluate(pos) : -Infinite;
+        for (int i = 0; i < legal.size; ++i) {
+            if (quiet && !isNoisy(pos, legal.moves[i])) continue;
+            Position next = pos;
+            next.play(legal.moves[i]);
+            best = std::max(best, -search(next, depth - 1));
+        }
+        return best;
+    }
+};
+
+TEST_CASE("the score equals plain minimax") {
+    // Picked from 40,000 random positions. At least two of them change score if a window is one point too narrow,
+    // a cutoff comes one point too early, or a draw rule is missing, in the main search or in quiescence.
+    const char* const fens[] = {
+        "1q6/4rK2/6p1/7r/8/4P3/3k4/4r3 w - - 0 1",
+        "Kn6/2Q5/2P4k/B7/8/8/8/8 w - - 97 80",
+        "8/8/8/7q/2kp4/8/2K1N3/8 w - - 0 1",
+        "8/8/3p1R2/1k4pr/6K1/8/2R1Q3/4B3 b - - 0 1",
+        "8/2P3K1/8/R6P/1kpB3B/8/8/7R w - - 98 80",
+        "k7/2K5/2p5/8/8/8/8/4B3 b - - 97 80",
+        "8/P5r1/K7/8/8/8/7k/8 b - - 0 1",
+        "3K2k1/1P6/8/8/8/8/2r5/8 b - - 0 1",
+        "4Q2k/7q/8/3R4/8/2K5/7p/8 b - - 0 1",
+        "Rk6/4P3/8/3p4/4R2R/3K4/1P4P1/R2B4 b - - 0 1",
+        "1K3R2/8/8/7k/5P2/8/3Q1Q2/8 w - - 97 80",
+        "8/8/8/7K/7P/5Q2/8/5k2 b - - 98 80",
+        "8/p1P5/4p3/8/2p5/8/4r3/3K1k2 b - - 0 1",
+        "8/7K/8/3N4/k7/8/5q2/8 w - - 0 1",
+        "5k2/7R/2P1K3/8/2b2P2/8/q7/6R1 w - - 0 1",
+        "8/1K6/5k2/7p/4pQ2/5p2/8/6N1 b - - 0 1",
+        "2k5/4Kb2/8/4pp2/8/q7/5qp1/8 w - - 0 1",
+        "5k2/7q/4K3/3b4/1p6/8/7p/6r1 w - - 0 1",
+        "8/2K5/1pp5/7p/2n4p/q7/8/4k3 b - - 98 80",
+        "8/5k2/5p2/2p5/8/r7/5p2/1K6 b - - 0 1",
+    };
+    static_assert(std::size(fens) == 20);
+    for (const char* fen : fens) {
+        const Position pos = fromFen(fen);
+        for (int depth = 1; depth <= 3; ++depth) {
+            CAPTURE(fen);
+            CAPTURE(depth);
+            CHECK(searchTo(depth, pos).result.score == Minimax{}.search(pos, depth));
+        }
+    }
 }
 
 TEST_SUITE_END();
