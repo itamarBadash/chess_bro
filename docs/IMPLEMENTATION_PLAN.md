@@ -241,7 +241,7 @@ The other dev may carry on with work that does not depend on the answer.
 
 **Result:** a program that counts chess positions correctly and fast.
 
-### [ ] 1.1 Project skeleton and basic types
+### [x] 1.1 Project skeleton and basic types
 
 - **Who:** Dev A. Everything waits for this, so Dev B has nothing to do yet.
 - **Builds:** all CMake targets and every preset except `tune`, with source files found by `file(GLOB ... CONFIGURE_DEPENDS)` so that later tasks need not edit `CMakeLists.txt`; `types.h`; a `main.cpp` that only prints a usage line.
