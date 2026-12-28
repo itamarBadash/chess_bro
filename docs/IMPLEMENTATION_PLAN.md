@@ -347,7 +347,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** task check passes. No mutation run, by design.
 - **Commit:** `Add hand-written evaluation`
 
-### [ ] 2.2 Time budget
+### [x] 2.2 Time budget
 
 - **Who:** Dev B, alongside 2.1.
 - **Builds:** LLD 8. **Files:** `timebudget.h/.cpp`
