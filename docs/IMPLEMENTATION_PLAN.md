@@ -271,7 +271,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** `tools/mutate.sh attacks` runs only the `attacks` suite on only that part's files, an unknown part name gives an error, and every survivor is dealt with.
 - **Commit:** `Add mutation script and close gaps in attack tests`
 
-### [ ] 1.4 Position: board, FEN and attacked squares
+### [x] 1.4 Position: board, FEN and attacked squares
 
 - **Who:** Dev A. Dev B finishes 1.3, then waits.
 - **Builds:** storage, fingerprint from scratch, FEN in and out, `attackersTo`, `isAttacked`, `inCheck`, `insufficientMaterial`, and the "can this pawn legally capture en passant?" check that FEN rule 7 needs.
