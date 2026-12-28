@@ -338,7 +338,7 @@ The other dev may carry on with work that does not depend on the answer.
 
 The search is built in an order that keeps a safety net under it. Plain rules come first, then the comparison with minimax, and only then move ordering, which must not change any score.
 
-### [ ] 2.1 Evaluate
+### [x] 2.1 Evaluate
 
 - **Who:** Dev A, alongside 2.2.
 - **Builds:** LLD 7. **Files:** `evaluate.h/.cpp`
