@@ -311,7 +311,7 @@ The other dev may carry on with work that does not depend on the answer.
 - **Done when:** task check passes.
 - **Commit:** `Test position and movegen over random games`
 
-### [ ] 1.8 Perft
+### [x] 1.8 Perft
 
 - **Who:** Dev B, alongside 1.7. Position bugs go to Dev A.
 - **Builds:** `perft`, and `chess_bro perft N [fen]`, printing the count below each first move, then the total, time and speed.
