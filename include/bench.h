@@ -6,7 +6,7 @@
 
 namespace cb {
 
-constexpr int BenchDepth = 5;
+constexpr int BenchDepth = 7;
 
 // Clears the table, searches a fixed set of positions, and prints how many positions that took and the speed. Returns
 // the total, which changes only when search or evaluation behaves differently, or with another size of the table.

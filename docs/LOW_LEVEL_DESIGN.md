@@ -576,7 +576,7 @@ Every time (`wtime`, `btime`, `winc`, `binc`, `movetime`) is held between -1,000
 
 It clears Table and calls `newGame()` once at the start, then searches each position to a fixed depth on one thread. It ends with `Bench: <total positions>` and `Speed: <positions per second>`.
 
-The depth starts at 5 in stage 2 **(P)**. Raise it when a run takes under 2 seconds, in a commit that changes nothing else.
+The depth was 5 in stage 2, and is 7 from row 3 of stage 4 on **(P)**. Raise it when a run takes under 2 seconds, in a commit that changes nothing else.
 
 Positions:
 
