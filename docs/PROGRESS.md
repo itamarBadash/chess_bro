@@ -83,3 +83,63 @@ Where the low-level design left small things open, the lead settled them and wro
 - After 65,535 half-moves without a capture or pawn move in one `position` command, the 50-move count starts again from 0. No real game gets there.
 - Two safety stops for extremely long lines cannot be tested before stage 4. The plan says where each gets its test.
 - WSL also restarted by itself once during this stage, between 13:15 and 13:30, with nothing running in it. With a small program keeping it busy, it has not happened again (the restart at 15:49 was the user's own reboot). That points to WSL shutting itself down when idle, but it is not proven. The cause must be known before the long matches of stage 3.
+
+## Stage 3: matches (29 December 2026)
+
+**What was built.** One command, `tools/match.sh`, builds two versions of the engine, plays them against each other from 34,700 different openings, and writes the result into a table. By default it uses a statistical test (SPRT) that stops as soon as the answer is clear. It can also play Stockfish, set to a chosen strength. A second command, `tools/check.sh`, builds the engine and runs all the standard tests, and GitHub is set up to run it on every push. The engine itself did not change in this stage.
+
+**What was checked, and how**
+
+- **It shows no difference where there is none:** a version against itself scored +0.7 ± 8.3 Elo over 2,000 games.
+- **It catches a bad version:** an engine that thinks a queen is worth one pawn lost 395 of 408 games, and the test stopped by itself with `fail`.
+- **When something goes wrong:** a wrong name, a version that does not build and an engine that crashes each give a clear error. *
+- **The check script:** QA found a real bug in it. It could test an out-of-date build and still say PASS. This is fixed, and a second QA check confirmed it. A failing test, a build error, a memory error and a data race each make it fail. *
+- **No broken games:** no game was lost on time, by an illegal move or by a crash in any match in the table, 19,042 games in all.
+
+**Results**
+
+| Match | Games | Result |
+|---|---|---|
+| Damaged version | 408 | -640.0 ± 119.8 Elo, `fail`, as it should |
+| Same version | 2,000 | +0.7 ± 8.3 Elo |
+| Clock spread over 40 moves instead of 25 | 15,834 | +2.1 ± 4.0 Elo, stopped by hand, undecided, not merged |
+| Stockfish 17.1 at level 1320 | 400 | 386 wins, 13 losses, 1 draw (96.6%) |
+| Stockfish 17.1 at level 1920 | 400 | 255 wins, 134 losses, 11 draws (65.1%), +108.5 ± 36.0 Elo |
+
+**How strong is it?** About **2030, give or take 36**, on Stockfish's own scale, from the match at 1920. The match at 1320 points about 125 lower, to about 1900 ± 110, but a score that one-sided is a poor measure. The margins cover only luck in the games. Stockfish's level numbers are only a rough match for human ratings, and these were fast games, 8 seconds plus 0.08 per move. The number is best used to compare our own versions at the end of each stage.
+
+**Numbers**
+
+| What | Result |
+|---|---|
+| Games an hour against itself, 18 at once | 2,800 |
+| 400 games against Stockfish, 10 at once | 11 to 14 minutes |
+| Drawn games against itself | 23%, so the opening book stays |
+| Test cases, `bench` total | 157 and 1,715,701, both as in stage 2 |
+
+**Did the limits on QA help?**
+
+| | Stage 2 | Stage 3, before the closing check |
+|---|---|---|
+| QA tool calls | 339 | 37, in five checks |
+| Dev tool calls | 155 | about 44 |
+| QA calls for each dev call | 2.2 | 0.9 |
+
+QA stayed within its number of calls every time, but three of the four short checks took 7 to 8 minutes instead of 5. One of the five checks failed, and it was right to. The closing check took 10 more calls and passed. Before the end of the stage, the supervisor was called once. It confirmed the failure and limited the fix to one line. The comparison flatters stage 3: it was mostly scripts, with a one-line change to the engine. Stage 4 is the real test of the limits.
+
+**Changes the user approved**
+
+- **At most 10 of the 20 cores, for everything together.** The clock match ran overnight with 18 games at once, and made the PC unusable. Long runs now need the user's yes, with the cores and the time stated first. Matches take almost twice as long.
+- **The clock experiment (3.4) is postponed.** It comes back in stage 4 as 4.19b. In the games so far, the engine looks only 5 to 7 half-moves ahead, and that looks like the bigger weakness.
+- **A check script and a GitHub check** (3.3b), so that QA does not repeat what a script can do.
+- **A mistake collection** (4.0), planned for stage 4: positions where the engine went clearly wrong, to count how many each change fixes. Matches still decide.
+
+**Left open**
+
+- The GitHub check is **untested** until the first push. Only its file format was checked.
+- The clock is still spent too fast: a median of 26% is left after 20 moves and 7% after 40. That waits for 4.19b.
+- The speed of a match against itself with 10 games at once is an estimate, about 1,550 games an hour.
+- The charger was out for 36 seconds during the match of the same version. The user chose to keep the result, with a note.
+- The restarts of WSL, open since stage 1, are explained: it shuts itself down shortly after the last program in it ends. A running match keeps it awake, so nothing had to change.
+
+\* From QA's checks of the single tasks, not repeated at the end of the stage.

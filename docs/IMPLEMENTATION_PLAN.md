@@ -134,7 +134,7 @@ Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, 
 | Match, about +2.5 Elo (the hardest to tell apart) | 18 hours |
 | Match that reaches the 40,000 game limit | 26 hours |
 | `--fixed 2000` | 80 minutes |
-| `--anchor` with 400 games | 15 minutes |
+| `--anchor` with 400 games | 11 to 14 minutes, measured in 3.5 |
 | **All of stage 4** (18 rows with a match each) | 4 to 9 days of running, best spread over nights |
 | Data: round 1, 2, 3 and later | 9, 18 and 30 hours |
 | One training run | Unknown. Read it from the first superbatch, times 40 |
@@ -565,7 +565,7 @@ The script's first real use, because the engine spends its clock too fast.
 
 The time group in 6.4 still comes on top of the result.
 
-### [ ] 3.5 Close stage 3
+### [x] 3.5 Close stage 3
 
 - **Who:** The lead
 - **Does:** the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it. Compare the numbers in "How much QA checks" with stage 3's, to see whether the limits and the supervisor helped.
@@ -828,7 +828,7 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 ### [ ] 6.2 Prove the threads help
 
 - **Who:** The lead.
-- **Does:** `tools/match.sh --threads 2:1 try/smp try/smp`, then the same with `--threads 4:1`.
+- **Does:** `tools/match.sh --threads 2:1 try/smp try/smp`, then the same with `--threads 4:1`. First check in `fastchess.log` that no engine lacks the `Threads` option: fastchess only warns about that, and would play on with one thread.
 - **Laptop:** 10 cores, 2 to 6 hours each if the gain is large, as expected
 - **Needs:** 6.1
 - **Done when:** both pass and the branch is merged.
