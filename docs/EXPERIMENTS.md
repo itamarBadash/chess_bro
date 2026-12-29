@@ -14,3 +14,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-29 | e05973d | 1212ab4 | 0..5 | 552 | +105.7 ± 25.1 | pass | 876846 | Row 1: Table in search. Mistakes: new 229, old 265 of 300 |
 | 2026-12-29 | 5a73380 | 8674a1f | 0..5 | 534 | +112.4 ± 25.6 | pass | 562515 | Row 2: Zero-window search. Mistakes: new 207, old 229 of 300 |
 | 2026-12-29 | 0e18070 | 97fe53a | 0..5 | 968 | +55.8 ± 18.2 | pass | 7635248 | Row 3: Killers. Mistakes: new 199, old 207 of 300 |
+| 2026-12-29 | ddf1648 | 7a9ab2a | 0..5 | 2416 | +19.9 ± 10.6 | pass | 7157137 | Row 4: History. Mistakes: new 192, old 199 of 300. Paused after 1,028 games, from 19:28 to 20:23, while the laptop was unplugged; about 40 seconds were played on battery |

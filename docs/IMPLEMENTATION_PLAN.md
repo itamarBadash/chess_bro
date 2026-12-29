@@ -662,7 +662,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 |---|---|---|---|---|---|---|
 | [x] 4.3 | A | 2 Zero-window | | LLD 13, test 4 | 4.2 | `Add zero-window search` |
 | [x] 4.4 | B | 3 Killers | `moveorder` | LLD 13, test 2, for the groups that exist so far | 4.3, 4.6a | `Try killer moves early` |
-| [ ] 4.5 | A | 4 History | `moveorder`, `shortcuts.h` | LLD 13, test 3; extend test 2 | 4.4 | `Order quiet moves by history` |
+| [x] 4.5 | A | 4 History | `moveorder`, `shortcuts.h` | LLD 13, test 3; extend test 2 | 4.4 | `Order quiet moves by history` |
 | [ ] 4.6b | B | 5 Exchange evaluation | `moveorder` | Complete LLD 13, test 2; quiescence skips a losing capture | 4.5, 4.6a | `Use exchange evaluation in search` |
 | [ ] 4.7 | A | 6 Check extension | `shortcuts.h` | LLD 13, test 6; a search that reaches `MaxPly`, for the guards in `search` and `quiesce` and the size of `keys`. It was too slow in 4.3: the best line was 93 of 128, from `k7/1p1p2p1/1PpP2P1/p1P5/P7/8/8/6K1 b - - 0 1` | 4.3 | `Extend checks` |
 | [ ] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
