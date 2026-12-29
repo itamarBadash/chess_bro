@@ -351,7 +351,7 @@ TEST_CASE("mate scores are in full moves, for both signs and for even and odd di
         CHECK(infoWith(score).find(" score " + text + " nodes ") != std::string::npos);
     }
     const std::string winning = repliesInTurn({"position fen 7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", "go depth 4"});
-    CHECK(winning.find("info depth 4 seldepth 4 score mate 2 nodes ") != std::string::npos);
+    CHECK(winning.find(" score mate 2 nodes ") != std::string::npos);
     const std::string losing = repliesInTurn({"position fen 7k/1R6/8/8/8/8/R7/6K1 b - - 0 1", "go depth 3"});
     CHECK(losing.find(" score mate -1 nodes ") != std::string::npos);
 }

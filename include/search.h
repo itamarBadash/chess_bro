@@ -80,6 +80,7 @@ private:
     int rootIndex;                    // where the root is in `keys`
     Move rootBest;                    // from the previous depth, to try first
     std::uint64_t nodes, nodeLimit;
+    int rootDepth;        // of the search that is running now
     int selDepth;         // deepest half-move reached
     std::int64_t hardMs;  // stop in the middle once this much time has passed
     std::chrono::steady_clock::time_point start;

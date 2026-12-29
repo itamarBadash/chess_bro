@@ -33,7 +33,7 @@ static Position fromFen(std::string_view fen) {
 
 // A Searcher with its own Table. Most tests are about the plain search, so they turn everything else off.
 constexpr Features Plain{false, false, false}, OnlyTable{true, false, false}, OnlyZeroWindow{false, true, false},
-    TableAndZeroWindow{true, true, false};
+    TableAndZeroWindow{true, true, false}, OnlyShortcuts{true, false, true};  // shortcuts, and Table to see them
 struct Engine {
     Table table{1};
     Searcher searcher;
@@ -1339,7 +1339,6 @@ static std::string quiescenceAfter(const char* fen, Move m, Features features, M
 
 TEST_CASE("quiescence skips captures that lose material, but not in check, and not with shortcuts off") {
     // d4 covers e5, so f7e5 seems to lose a knight for a pawn. In fact d4 is pinned, so it wins the pawn.
-    constexpr Features OnlyShortcuts{true, false, true};
     const char* const quiet = "3r2k1/5n2/8/4P3/3P4/2P5/8/2K5 w - - 0 1";
     const Move c1d1 = makeMove(2, 3), f7e5 = makeMove(53, 36);
     const std::string eval = std::to_string(evaluate(after(fromFen(quiet), {c1d1})));
@@ -1353,6 +1352,110 @@ TEST_CASE("quiescence skips captures that lose material, but not in check, and n
     const char* const check = "3r4/5n2/5k2/8/3PP3/2P5/8/3K4 w - - 0 1";
     for (const Features features : {OnlyTable, OnlyShortcuts, Features{}})
         CHECK(quiescenceAfter(check, makeMove(28, 36), features).starts_with("f7e5, exactly "));
+}
+
+TEST_CASE("in check, the search goes one half-move deeper") {
+    // Black is in check. After a8a7, h8h7 is check again. Table shows the depth of each of these three nodes.
+    const Position root = fromFen("k6R/8/8/8/8/8/8/K7 b - - 0 1");
+    const Move a8a7 = makeMove(56, 48), h8h7 = makeMove(63, 55);
+    auto depths = [&](int depth, Features features) {
+        const auto engine = std::make_unique<Engine>(features);
+        searchTo(*engine, depth, root);
+        std::string found;
+        for (const Position& pos : {root, after(root, {a8a7}), after(root, {a8a7, h8h7})}) {
+            const auto hit = engine->table.probe(pos.key(), 0);
+            found += hit ? std::to_string(hit->depth) + " " : "- ";
+        }
+        return found;
+    };
+    CHECK(depths(1, OnlyTable) == "1 0 - ");
+    CHECK(depths(2, OnlyTable) == "2 1 0 ");
+    CHECK(depths(1, OnlyShortcuts) == "2 1 0 ");  // no more from twice the root's depth on
+    CHECK(depths(2, OnlyShortcuts) == "3 2 2 ");
+}
+
+TEST_CASE("in check, a hit needs the depth after the extension") {
+    // d1d8 is mate. Table says that Black is fine after it. At depth 1, that node has depth 0, or 1 with the extension.
+    const Position root = fromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");
+    const Move d1d8 = makeMove(3, 59);
+    for (const Features features : {TableAndZeroWindow, Features{}})
+        for (const int hitDepth : {0, 1}) {
+            CAPTURE(features.shortcuts);
+            CAPTURE(hitDepth);
+            const auto engine = std::make_unique<Engine>(features);
+            engine->table.store(after(root, {d1d8}).key(), 1, Move{}, 900, NoScore, hitDepth, Bound::Lower);
+            CHECK((searchTo(*engine, 1, root).result.best == d1d8) == (features.shortcuts && hitDepth == 0));
+        }
+}
+
+TEST_CASE("the longest possible line has 128 half-moves") {
+    // A random game that starts in check and ends with a capture still possible. For Table, every other move than the
+    // one played gets mated at once, so the search only follows the game. Checks take it further than the depth limit
+    // of 127: both the main search and quiescence get to the end.
+    struct Planted {
+        std::uint64_t key;
+        Move played;  // none after a move that was not played
+        int eval;
+    };
+    const Position root = fromFen("4k3/pppppppp/8/8/8/3n4/PPPPPPPP/4K3 w - - 0 1");
+    std::vector<Planted> planted;
+    std::vector<Move> game;
+    SplitMix64 random{1252};
+    Position pos = root;
+    while (game.size() < MaxPly) {
+        MoveList legal;
+        generateLegal(pos, legal);
+        REQUIRE(legal.size > 0);
+        const Move played = legal.moves[random.next() % std::uint64_t(legal.size)];
+        planted.push_back({pos.key(), played, staticEval(pos)});
+        for (int i = 0; i < legal.size; ++i) {
+            const Position other = after(pos, {legal.moves[i]});
+            if (legal.moves[i] != played) planted.push_back({other.key(), Move{}, staticEval(other)});
+        }
+        game.push_back(played);
+        pos.play(played);
+    }
+    MoveList captures;
+    generate(pos, Gen::Noisy, captures);
+    REQUIRE(captures.size > 0);
+
+    const auto engine = std::make_unique<Engine>(Features{});
+    auto plant = [&] {
+        for (const auto& [key, played, eval] : planted)
+            if (played == Move{}) engine->table.store(key, 0, Move{}, Mate - 1, eval, MaxPly - 1, Bound::Lower);
+            else engine->table.store(key, 0, played, MateBound - 1, eval, 0, Bound::Upper);  // as in plantMove
+    };
+    plant();
+    const std::atomic<bool> stop = false;
+    SearchInfo last;
+    engine->searcher.run(root, {}, {}, stop, [&](const SearchInfo& info) {
+        last = info;
+        plant();  // quiescence may have replaced some
+    });
+    CHECK(last.depth == MaxPly - 1);
+    CHECK(last.selDepth == MaxPly);
+    CHECK(last.line == game);
+}
+
+// Over a minute in release until later shortcuts make the search smaller.
+TEST_CASE("with everything on, 1,000 positions from random games give only legal moves" *
+          doctest::test_suite("slow")) {
+    const auto engine = std::make_unique<Engine>(Features{});
+    int seen = 0, searched = 0;
+    playRandomGames([&](const Position&, Move, const Position& root) {
+        MoveList legal;
+        generateLegal(root, legal);
+        if (searched == 1000 || legal.size == 0 || ++seen % 6 != 0) return;
+        ++searched;
+        const Outcome outcome = searchTo(*engine, 6, root);
+        Position pos = root;
+        for (const Move m : outcome.infos.back().line) {
+            CAPTURE(root.toFen());
+            REQUIRE(isLegal(pos, m));
+            pos.play(m);
+        }
+    });
+    CHECK(searched == 1000);
 }
 
 TEST_SUITE_END();

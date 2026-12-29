@@ -39,7 +39,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
                            const std::atomic<bool>& stop, const InfoCallback& onInfo) {
     keys = std::move(earlierKeys);
     rootIndex = int(keys.size());
-    keys.resize(keys.size() + MaxPly + 1);  // no test gets a line long enough to need the last one, see quiesce()
+    keys.resize(keys.size() + MaxPly + 1);
     nodes = 0;
     nodeLimit = limits.nodes > 0 ? limits.nodes : std::numeric_limits<std::uint64_t>::max();
     selDepth = 0;
@@ -61,6 +61,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     SearchResult result{legal.moves[0], 0, 0, 0};
     const int maxDepth = limits.depth > 0 ? std::min(limits.depth, MaxPly - 1) : MaxPly - 1;
     for (int depth = 1; depth <= maxDepth; ++depth) {
+        rootDepth = depth;
         const int score = search(root, depth, -Infinite, Infinite, 0);
         if (stopped) break;  // discard this depth
         const Frame& frame = frames[0];
@@ -142,16 +143,17 @@ void Searcher::store(const Position& pos, int depth, int alpha, int beta, int pl
 }
 
 int Searcher::search(const Position& pos, int depth, int alpha, int beta, int ply) {
+    const bool inCheck = pos.inCheck();
+    if (features.shortcuts && inCheck) depth = depthInCheck(depth, ply, rootDepth);
     if (depth <= 0) return quiesce(pos, alpha, beta, ply);
 
     enterNode(pos, ply);
     if (stopped) return 0;
     if (ply > 0 && isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);  // out of reach until extensions: the depth limit is MaxPly - 1
+    if (ply >= MaxPly) return evaluate(pos);
 
     const auto hit = probe(pos, ply);
     if (hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
-    const bool inCheck = pos.inCheck();
     const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
     const int oldAlpha = alpha;
 
@@ -205,7 +207,6 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
     if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
-    // No test gets here before row 6 of stage 4: reaching such a long line takes too many positions.
     if (ply >= MaxPly) return evaluate(pos);
 
     const auto hit = probe(pos, ply);
