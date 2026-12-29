@@ -2,6 +2,7 @@
 
 #include "attacks.h"
 #include "random_games.h"
+#include "shortcuts.h"
 
 #include <doctest/doctest.h>
 
@@ -29,10 +30,13 @@ static std::string toText(const MoveList& moves) {
     return text;
 }
 
+constexpr History NoHistory{};
+
 // These moves in the order they are picked.
-static MoveList pickAll(const Position& pos, MoveList moves, Move first = {}, const Move (&killers)[2] = {}) {
+static MoveList pickAll(const Position& pos, MoveList moves, Move first = {}, const Move (&killers)[2] = {},
+                        const History& history = NoHistory) {
     int scores[256];
-    scoreMoves(pos, moves, first, killers, scores);
+    scoreMoves(pos, moves, first, killers, history, scores);
     for (int i = 0; i < moves.size; ++i) pickMove(moves, scores, i);
     return moves;
 }
@@ -77,7 +81,7 @@ TEST_CASE("equal moves and quiet moves keep the order they were generated in") {
         CAPTURE(pos.toFen());
         const MoveList moves = generated(pos, Gen::All);
         int scores[256];
-        scoreMoves(pos, moves, Move{}, {}, scores);
+        scoreMoves(pos, moves, Move{}, {}, NoHistory, scores);
         std::vector<int> order(std::size_t(moves.size));
         std::iota(order.begin(), order.end(), 0);
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
@@ -128,13 +132,74 @@ TEST_CASE("the order is: the move to try first, noisy moves, the two killers, ot
     CHECK(toText(pickAll(pos, moves, {}, {exd5, a1a2})) == "e4d5 a1a2 e4e5 a1b1 a1b2");
 
     int scores[256];
-    scoreMoves(pos, moves, a1b1, {a1b2, a1a2}, scores);
+    scoreMoves(pos, moves, a1b1, {a1b2, a1a2}, NoHistory, scores);
     auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
     CHECK(scoreOf(a1b1) == 1 << 30);
     CHECK(scoreOf(exd5) == (1 << 28) + 16 * 100);
     CHECK(scoreOf(a1b2) == (1 << 27) + 1);
     CHECK(scoreOf(a1a2) == 1 << 27);
     CHECK(scoreOf(e4e5) == 0);
+}
+
+TEST_CASE("other quiet moves are in the order of their history, all of them after the killers") {
+    const Position pos = fromFen("7k/8/8/3p4/4P3/8/8/K7 w - - 0 1");
+    const MoveList moves = generated(pos, Gen::All);
+    const Move exd5 = makeMove(28, 35), a1a2 = makeMove(0, 8), a1b2 = makeMove(0, 9), e4e5 = makeMove(28, 36);
+    History history{};
+    auto set = [&](Color side, Move m, int value) { history[side][m.from()][m.to()] = std::int16_t(value); };
+    set(White, a1b2, 2);
+    set(White, a1a2, 1);
+    set(White, e4e5, -1);
+    CHECK(toText(pickAll(pos, moves, {}, {}, history)) == "e4d5 a1b2 a1a2 a1b1 e4e5");
+
+    // The limits stay inside the group. A capture, a killer and the move to try first do not look at it.
+    set(White, a1b2, 16384);
+    set(White, a1a2, -16384);
+    set(White, exd5, -16384);
+    CHECK(toText(pickAll(pos, moves, {}, {e4e5, a1a2}, history)) == "e4d5 e4e5 a1a2 a1b2 a1b1");
+    CHECK(toText(pickAll(pos, moves, a1a2, {e4e5, {}}, history)) == "a1a2 e4d5 e4e5 a1b2 a1b1");
+    int scores[256];
+    scoreMoves(pos, moves, {}, {}, history, scores);
+    auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
+    CHECK(scoreOf(a1b2) == 16384);
+    CHECK(scoreOf(a1a2) == -16384);
+    CHECK(scoreOf(exd5) == (1 << 28) + 16 * 100);
+
+    // The other side has its own.
+    History others{};
+    others[Black][0][9] = 100;
+    CHECK(toText(pickAll(pos, moves, {}, {}, others)) == "e4d5 e4e5 a1b1 a1a2 a1b2");
+    const Position black = fromFen("7K/8/8/3p4/4P3/8/8/k7 b - - 0 1");
+    CHECK(toText(pickAll(black, generated(black, Gen::Quiet), {}, {}, others)).starts_with("a1b2 "));
+}
+
+TEST_CASE("the history bonus grows with depth up to 1600") {
+    CHECK(historyBonus(1) == 150);
+    CHECK(historyBonus(10) == 1500);
+    CHECK(historyBonus(11) == 1600);
+    CHECK(historyBonus(MaxPly) == 1600);
+}
+
+TEST_CASE("history never leaves -16384 to 16384, whatever the updates") {
+    auto updated = [](int value, int bonus) {
+        auto stored = std::int16_t(value);
+        updateHistory(stored, bonus);
+        return int(stored);
+    };
+    CHECK(updated(0, 150) == 150);
+    CHECK(updated(0, -150) == -150);
+    CHECK(updated(8192, 1600) == 8192 + 1600 - 800);
+    CHECK(updated(8192, -1600) == 8192 - 1600 - 800);
+    CHECK(updated(-8192, 1600) == -8192 + 1600 + 800);
+
+    // From every value inside, every possible update stays inside. So any sequence does.
+    int wrong = 0;
+    for (int value = -16384; value <= 16384; ++value)
+        for (int depth = 1; depth <= 11; ++depth) {
+            const int up = updated(value, historyBonus(depth)), down = updated(value, -historyBonus(depth));
+            wrong += up > 16384 || up < value || down < -16384 || down > value;
+        }
+    CHECK(wrong == 0);
 }
 
 static Move findMove(const Position& pos, std::string_view text) {

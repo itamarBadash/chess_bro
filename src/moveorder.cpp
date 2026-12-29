@@ -6,7 +6,7 @@ namespace cb {
 namespace {
 
 constexpr int Value[6] = {100, 300, 300, 500, 900, 0};
-constexpr int FirstScore = 1 << 30, NoisyScore = 1 << 28, KillerScore = 1 << 27;  // other quiet moves: 0
+constexpr int FirstScore = 1 << 30, NoisyScore = 1 << 28, KillerScore = 1 << 27;  // other quiet moves: their history
 
 // What the move itself wins, before anything takes back.
 int gainOf(const Position& pos, Move m) {
@@ -25,14 +25,14 @@ int noisyScore(const Position& pos, Move m) {
 }  // namespace
 
 void scoreMoves(const Position& pos, const MoveList& moves, Move first, const Move (&killers)[2],
-                int (&scores)[256]) {
+                const History& history, int (&scores)[256]) {
     for (int i = 0; i < moves.size; ++i) {  // "<=" would only fill one more score, which nothing reads
         const Move m = moves.moves[i];
         scores[i] = m == first        ? FirstScore
                     : isNoisy(pos, m) ? noisyScore(pos, m)
                     : m == killers[0] ? KillerScore + 1
                     : m == killers[1] ? KillerScore
-                                      : 0;
+                                      : history[pos.sideToMove()][m.from()][m.to()];
     }
 }
 

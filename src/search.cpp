@@ -3,9 +3,11 @@
 #include "evaluate.h"
 #include "movegen.h"
 #include "moveorder.h"
+#include "shortcuts.h"
 #include "timebudget.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -49,6 +51,9 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     table.newSearch();
     rootBest = Move{};
     for (Frame& frame : frames) frame.killers[0] = frame.killers[1] = Move{};
+    for (auto& side : history)
+        for (auto& from : side)
+            for (std::int16_t& value : from) value /= 2;
     MoveList legal;
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
@@ -68,6 +73,8 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     result.nodes = nodes;
     return result;
 }
+
+void Searcher::newGame() { std::memset(history, 0, sizeof history); }
 
 std::int64_t Searcher::elapsedMs() const {
     using namespace std::chrono;
@@ -108,11 +115,18 @@ void Searcher::recordMove(Move m, int ply) {
     frame.lineLength = child.lineLength + 1;
 }
 
-void Searcher::recordKiller(const Position& pos, Move m, int ply) {
+void Searcher::recordCutoff(const Position& pos, const MoveList& quiets, int depth, int ply) {
+    const Move best = quiets.moves[quiets.size - 1];
     Move(&killers)[2] = frames[ply].killers;
-    if (isNoisy(pos, m) || m == killers[0]) return;
-    killers[1] = killers[0];
-    killers[0] = m;
+    if (best != killers[0]) {
+        killers[1] = killers[0];
+        killers[0] = best;
+    }
+    for (int i = 0; i < quiets.size; ++i) {
+        const Move m = quiets.moves[i];
+        const int bonus = m == best ? historyBonus(depth) : -historyBonus(depth);
+        updateHistory(history[pos.sideToMove()][m.from()][m.to()], bonus);
+    }
 }
 
 std::optional<TableHit> Searcher::probe(const Position& pos, int ply) const {
@@ -145,7 +159,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     generate(pos, Gen::All, moves);
     int scores[256];
     const Move first = ply == 0 && rootBest != Move{} ? rootBest : hit ? hit->move : Move{};
-    scoreMoves(pos, moves, first, frames[ply].killers, scores);
+    scoreMoves(pos, moves, first, frames[ply].killers, history, scores);
+    MoveList quiets;  // searched so far
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
@@ -165,6 +180,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
             score = -search(next, depth - 1, -beta, -alpha, ply + 1);
             if (stopped) return 0;
         }
+        const bool quiet = !isNoisy(pos, m);
+        if (quiet) quiets.add(m);
         // "<" would change nothing in the first of the next two tests, as a score equal to `best` never beats `alpha`.
         // In the second it would record a move that is no better than what we had, and Table would keep it.
         if (score <= best) continue;
@@ -173,7 +190,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         alpha = score;
         recordMove(m, ply);
         if (alpha >= beta) {
-            recordKiller(pos, m, ply);
+            if (quiet) recordCutoff(pos, quiets, depth, ply);
             break;
         }
     }
@@ -209,7 +226,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     MoveList moves;
     generate(pos, inCheck ? Gen::All : Gen::Noisy, moves);
     int scores[256];
-    scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, scores);
+    scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, history, scores);
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         Position next = pos;

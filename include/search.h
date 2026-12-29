@@ -1,5 +1,6 @@
 #pragma once
 
+#include "moveorder.h"
 #include "position.h"
 #include "table.h"
 
@@ -56,7 +57,7 @@ public:
     explicit Searcher(Table& sharedTable, Features enabled = {}) : table(sharedTable), features(enabled) {}
     SearchResult run(const Position& root, std::vector<std::uint64_t> earlierKeys, const Limits& limits,
                      const std::atomic<bool>& stop, const InfoCallback& onInfo);
-    void newGame() {}  // clears move-ordering memory: none yet, as every run clears the killers
+    void newGame();  // clears move-ordering memory
 
 private:
     int search(const Position& pos, int depth, int alpha, int beta, int ply);
@@ -65,7 +66,8 @@ private:
     void enterNode(const Position& pos, int ply);
     bool isDraw(const Position& pos, int ply) const;
     void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
-    void recordKiller(const Position& pos, Move m, int ply);  // `m` just ended a node
+    // Remembers that the last of these quiet moves just ended a node, and that the ones before it did not.
+    void recordCutoff(const Position& pos, const MoveList& quiets, int depth, int ply);
     std::optional<TableHit> probe(const Position& pos, int ply) const;
     // For a node that is complete. `alpha` is the one it started with, and `best` its score.
     void store(const Position& pos, int depth, int alpha, int beta, int ply, int best, int eval);
@@ -73,6 +75,7 @@ private:
     Table& table;
     const Features features;
     Frame frames[MaxPly + 1];         // one per half-move
+    History history{};                // kept from search to search, until newGame()
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
     int rootIndex;                    // where the root is in `keys`
     Move rootBest;                    // from the previous depth, to try first

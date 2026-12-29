@@ -298,9 +298,10 @@ TEST_CASE("exact position counts in tiny searches") {
         {"K2k3N/8/8/3p4/8/8/1r6/8 w - - 0 1", {5}},
         // After Kg1, Bxd7 is worth 245. That raises alpha, so Rxb6 ends at once, and Nxb6 is not tried.
         {"6R1/3N4/1P5r/1b6/8/5k2/7K/8 w - - 0 1", {4}},
-        // The count goes on from depth to depth: 3, then 7 more, then 25 more. Kg8 is the best move at depth 2, but at
-        // depth 3 it gets no special place after a5a6.
-        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {3, 10, 35}},
+        // The count goes on from depth to depth: 3, then 7 more, then 24 more. Kg8 is the best move at depth 2, but at
+        // depth 3 it gets no special place after a5a6. After Kg8 Kh5, a5a6 fails and Kf7 ends the node. So after
+        // Kg8 Kg6, history puts a5a6 last, and Kf8 ends the node at once.
+        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {3, 10, 34}},
         // Kxe2 is the best move at depth 1. In quiescence after d6d7, d7d8q still comes before it.
         {"8/8/3P4/8/8/8/4p1k1/4K3 w - - 0 1", {4, 30}},
     };
@@ -317,6 +318,7 @@ TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
     const Position second = Position::start();
     const auto used = std::make_unique<Engine>();
     searchTo(*used, 4, first, {second.key(), second.key()});
+    used->searcher.newGame();  // forgets which quiet moves did well
     const Outcome again = searchTo(*used, 3, second), fresh = searchTo(3, second);
     REQUIRE(again.infos.size() == fresh.infos.size());
     for (std::size_t i = 0; i < fresh.infos.size(); ++i) {
@@ -422,6 +424,7 @@ TEST_CASE("a position limit is exact, and the result is from the last finished d
             Limits limits;
             limits.depth = 4;
             limits.nodes = limit;
+            searcher->searcher.newGame();
             const Outcome outcome = searchWith(*searcher, pos, limits);
             CHECK(outcome.result.nodes == limit);
             CHECK(isLegal(pos, outcome.result.best));
@@ -474,7 +477,9 @@ TEST_CASE("the same search twice gives the same result") {
     byNodes.nodes = 5000;
     const auto searcher = std::make_unique<Engine>();
     for (const Limits& limits : {byDepth, byNodes}) {
+        searcher->searcher.newGame();
         const SearchResult first = searchWith(*searcher, pos, limits).result;
+        searcher->searcher.newGame();
         const SearchResult second = searchWith(*searcher, pos, limits).result;
         CHECK(first.nodes == second.nodes);
         CHECK(first.score == second.score);
@@ -672,7 +677,7 @@ TEST_CASE("exact position counts with zero-window search") {
         {"8/8/8/4k3/8/4P3/8/K7 w - - 0 1", {8}},
         // At depth 1, h8g8 is searched twice. Depth 2 takes 7 more: the root, h8g8 and its 3 answers, a5a6 and the
         // answer that refutes it. Depth 3 takes more if a move that ends a node is searched twice.
-        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {4, 11, 44}},
+        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {4, 11, 43}},
     };
     for (const auto& [fen, totals] : cases) {
         CAPTURE(fen);
@@ -738,6 +743,7 @@ TEST_CASE("with Table, a cleared one gives exactly the same search again") {
     const auto engine = std::make_unique<Engine>(OnlyTable);
     const SearchResult first = searchTo(*engine, 4, pos).result;
     engine->table.clear();
+    engine->searcher.newGame();
     const SearchResult second = searchTo(*engine, 4, pos).result;
     CHECK(first.nodes == second.nodes);
     CHECK(first.score == second.score);
@@ -998,12 +1004,14 @@ static void checkStoppedSearches(Features features) {
     const Outcome one = searchTo(*engine, 1, pos);
     const std::vector<std::string> finished = entries();
     engine->table.clear();
+    engine->searcher.newGame();
     const std::uint64_t both = searchTo(*engine, 2, pos).result.nodes;
     REQUIRE(std::count(finished.begin(), finished.end(), "miss") == 0);
 
     for (std::uint64_t nodes = 1; nodes < both; ++nodes) {
         CAPTURE(nodes);
         engine->table.clear();
+        engine->searcher.newGame();
         Limits limits;
         limits.depth = 2;
         limits.nodes = nodes;
@@ -1112,17 +1120,18 @@ TEST_CASE("a bad move planted in Table is never played") {
 // White plays one of five king moves: d1c1, d1e1, d1c2, d1d2, d1e2. Black can then take h5, or play h6g5, h6g7 or h6h7,
 // in this order. Planted evaluations say what each answer is worth to White at depth 2: 50 for all of them after d1c1,
 // and `worth` after the other four. An answer worth 50 or less refutes the king move. Returns the answers that refuted
-// those four, which is the first one tried of those that could.
-static std::string refutations(const int (&worth)[4][4], Engine& engine) {
+// those four, which is the first one tried of those that could. `fromTable` is Table's move for Black.
+static std::string refutations(const int (&worth)[4][4], Engine& engine, Move fromTable = {}) {
     const Position root = fromFen("8/8/7k/p6P/P7/8/8/3K4 w - - 0 1");
     const Move ours[] = {makeMove(3, 2), makeMove(3, 4), makeMove(3, 10), makeMove(3, 11), makeMove(3, 12)};
     const Move theirs[] = {makeMove(47, 39), makeMove(47, 38), makeMove(47, 54), makeMove(47, 55)};
-    auto plantEval = [&](const Position& pos, int eval) {
-        engine.table.store(pos.key(), 0, Move{}, MateBound - 1, eval, 0, Bound::Upper);
+    auto plantEval = [&](const Position& pos, int eval, Move m = {}) {
+        engine.table.store(pos.key(), 0, m, MateBound - 1, eval, 0, Bound::Upper);
     };
     engine.table.clear();
     for (int i = 0; i < 5; ++i) {
-        plantEval(after(root, {ours[i]}), i == 0 ? -100 : 0);  // so d1c1 is best at depth 1, and comes first at depth 2
+        // So d1c1 is best at depth 1, and comes first at depth 2.
+        plantEval(after(root, {ours[i]}), i == 0 ? -100 : 0, fromTable);
         for (int j = 0; j < 4; ++j) plantEval(after(root, {ours[i], theirs[j]}), i == 0 ? 50 : worth[i - 1][j]);
     }
     const Outcome outcome = searchTo(engine, 2, root);
@@ -1163,8 +1172,90 @@ TEST_CASE("a new search does not know what refuted moves in the search before it
     const auto engine = std::make_unique<Engine>(OnlyTable);
     CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 90, 0, 0}, {90, 90, 0, 0}}, *engine) ==
           "h6h7 h6g7 h6g7 h6g7");
+    engine->searcher.newGame();  // forgets the history too, which would hide the difference
     CHECK(refutations({{90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}}, *engine) ==
           "h6g5 h6g5 h6g5 h6g5");
+}
+
+// The black king's move that is tried first in a new search. Every move reaches the 50-move draw, and the first one
+// tried is kept. Without any history, that is the first possible one of h6g5, h6h5, h6g6, h6g7 and h6h7.
+static std::string firstTried(Engine& engine, const std::string& board = "8/8/7k/8/8/1K6/8/8") {
+    engine.table.clear();
+    return toText(searchTo(engine, 1, fromFen(board + " b - - 99 90")).result.best);
+}
+
+TEST_CASE("history: a quiet move that ended a node goes first in the next search, until a new game") {
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    CHECK(firstTried(*engine) == "h6g5");
+    refutations({{90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}}, *engine);
+    CHECK(firstTried(*engine) == "h6h7");
+    engine->searcher.newGame();
+    CHECK(firstTried(*engine) == "h6g5");
+}
+
+TEST_CASE("history: only quiet moves that were searched before the one that ended the node go down") {
+    // In the first node h6h5, a capture, and h6g5 are searched, h6g6 is illegal, h6g7 ends the node, h6h7 is not tried.
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    refutations({{90, 90, 0, 90}, {90, 90, 0, 90}, {90, 90, 0, 90}, {90, 90, 0, 90}}, *engine);
+    CHECK(firstTried(*engine) == "h6g7");
+    CHECK(firstTried(*engine, "8/8/5P1k/8/5N2/1K6/8/8") == "h6h7");  // or h6g5
+    CHECK(firstTried(*engine, "8/8/5P1k/R7/8/1K6/8/8") == "h6g6");   // or h6h7
+    CHECK(firstTried(*engine, "8/8/R6k/8/8/1K6/8/6R1") == "h6h5");   // or h6h7
+}
+
+TEST_CASE("history: a capture that ended a node changes nothing, also after a quiet move") {
+    // h6g5 is the move from Table, so it is searched before h6h5.
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    refutations({{0, 90, 90, 90}, {0, 90, 90, 90}, {0, 90, 90, 90}, {0, 90, 90, 90}}, *engine, makeMove(47, 38));
+    CHECK(firstTried(*engine) == "h6g5");
+}
+
+TEST_CASE("both killers go before a quiet move with a better history") {
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    const int onlyG5[4][4] = {{90, 0, 90, 90}, {90, 0, 90, 90}, {90, 0, 90, 90}, {90, 0, 90, 90}};
+    refutations(onlyG5, *engine);
+    refutations(onlyG5, *engine);
+    // h6g5 could refute the last two moves. In both, its history is still the best.
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 0, 0}, {90, 0, 90, 0}}, *engine) ==
+          "h6h7 h6g7 h6g7 h6h7");
+}
+
+TEST_CASE("history is halved at the start of each search") {
+    // h6h7 ends two nodes at depth 1, so it has 150 + 150 - 150 * 150 / 16384 = 299. Halved 8 times, 1 is left.
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    refutations({{90, 90, 90, 0}, {90, 90, 90, 0}, {0, 90, 90, 90}, {0, 90, 90, 90}}, *engine);
+    int searches = 0;
+    while (searches < 20 && firstTried(*engine) == "h6h7") ++searches;
+    CHECK(searches == 8);
+}
+
+TEST_CASE("quiescence orders the ways out of check by history") {
+    // The check on a6 saves White, who is a rook down. Every answer reaches the 50-move draw, and the first is kept.
+    const Position pos = fromFen("8/8/7k/8/8/1K6/6rr/R7 w - - 98 90");
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    auto answer = [&] {
+        engine->table.clear();
+        const std::vector<Move> line = searchTo(*engine, 1, pos).infos.back().line;
+        REQUIRE(line.size() == 2);
+        CHECK(toText(line[0]) == "a1a6");
+        return toText(line[1]);
+    };
+    CHECK(answer() != "h6h7");
+    refutations({{90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}}, *engine);
+    CHECK(answer() == "h6h7");
+}
+
+TEST_CASE("quiescence does not change the history") {
+    // At depth 1 all but the root is quiescence, and the root always looks at every move.
+    const auto used = std::make_unique<Engine>();
+    int positions = 0;
+    playRandomGames([&](const Position&, Move, const Position& pos) {
+        if (++positions % 20 == 0) searchTo(*used, 1, pos);
+    });
+    const Position pos = fromFen("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10");
+    const std::uint64_t fresh = searchTo(4, pos).result.nodes;
+    CHECK(searchTo(*used, 4, pos).result.nodes == fresh);
+    CHECK(searchTo(*used, 4, pos).result.nodes != fresh);  // but the main search does
 }
 
 TEST_CASE("each half-move has its own refutations") {
@@ -1227,6 +1318,12 @@ TEST_CASE("each half-move has its own refutations") {
         REQUIRE(hit.has_value());
         if (!line.refutation.empty()) CHECK(toText(hit->move) == line.refutation);
     }
+
+    // The more depth was left, the more history changes. These nodes had 2, so each change is 300: h6g7 has 300, then
+    // -5 as it fails before h6h7, then 295. Halved 8 times, 1 is left. At 150 each, it would be 7 times.
+    int searches = 0;
+    while (searches < 20 && firstTried(*engine) == "h6g7") ++searches;
+    CHECK(searches == 8);
 }
 
 TEST_SUITE_END();

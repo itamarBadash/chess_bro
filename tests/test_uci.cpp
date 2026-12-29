@@ -208,6 +208,24 @@ TEST_CASE("ucinewgame and setoption Hash empty the table, a wrong value does not
     }
 }
 
+TEST_CASE("ucinewgame forgets the history of quiet moves") {
+    std::ostringstream os;
+    Output out(os);
+    Table table(1);
+    Uci uci(table, out);
+    auto nodes = [&] {
+        os.str("");
+        CHECK(uci.runOnce("go depth 5") == 0);
+        const std::string text = os.str().substr(os.str().find("info depth 5 "));
+        return std::stoull(text.substr(text.find(" nodes ") + 7));
+    };
+    const auto first = nodes();
+    table.clear();
+    CHECK(nodes() != first);
+    CHECK(uci.runOnce("ucinewgame") == 0);
+    CHECK(nodes() == first);
+}
+
 #if !__has_feature(thread_sanitizer)
 extern std::atomic<std::size_t> memoryLimit, memoryUsed;  // see test_table.cpp
 
