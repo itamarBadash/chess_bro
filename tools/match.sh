@@ -7,7 +7,7 @@ set -euo pipefail
 die() { echo "match.sh: $*" >&2; exit 2; }
 usage="usage: tools/match.sh [--simplify | --fixed N] [--anchor ELO] [--tc T] [--threads A[:B]] [--note TEXT] NEW [OLD]"
 
-max_games=40000
+max_games=20000
 max_threads=10  # all jobs together use at most 10 of the 20 cores (DESIGN.md section 2)
 elo0=0 elo1=5 simplify='' fixed='' anchor='' tc='' threads='' note='' names=()
 while [[ $# -gt 0 ]]; do

@@ -642,7 +642,7 @@ What it does:
 
 ```
 fastchess -engine cmd=... name=new-<hash> -engine cmd=... name=old-<hash>
-  -each tc=8+0.08 -rounds 20000 -repeat -concurrency 10
+  -each tc=8+0.08 -rounds 10000 -repeat -concurrency 10
   -openings file=8moves_v3.pgn format=pgn order=random
   -sprt elo0=0 elo1=5 alpha=0.05 beta=0.05 model=logistic
   -resign movecount=3 score=600 twosided=true
@@ -653,7 +653,7 @@ fastchess -engine cmd=... name=new-<hash> -engine cmd=... name=old-<hash>
 5. Counts games lost on time, by illegal move or by crash. Any of these fails the run, whatever the score.
 6. Adds a row to `docs/EXPERIMENTS.md`.
 
-The resign and draw settings are **(P)**. Reaching 40,000 games without an SPRT result is logged as "unclear" and treated as a fail.
+The resign and draw settings are **(P)**. Reaching 20,000 games without an SPRT result is logged as "unclear" and treated as a fail.
 
 `model=logistic` makes "5 Elo" mean ordinary Elo. fastchess's default is a different scale.
 
