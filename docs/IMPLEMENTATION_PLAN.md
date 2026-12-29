@@ -602,8 +602,8 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Who:** Dev B, before 4.6a. The lead runs the collection.
 - **Builds:** one script and one file.
   - `tools/mistakes.py collect GAMES.pgn` picks random positions from games we already have, with a fixed seed and at most one per game. It takes only positions after the book where our engine's own score was within ±3 pawns. Stockfish searches each one for 2 million positions with `MultiPV` 4, and then our move alone, with `searchmoves` **(P)**.
-  - It keeps a position if our move was at least 150 centipawns worse than Stockfish's best **(P)**. The good moves are those within 50 centipawns of the best **(P)**. If all four lines are that close, the position is dropped.
-  - It stops at 300 kept positions or 4,000 checked, whichever comes first **(P)**.
+  - It keeps a position if our move was at least 150 centipawns worse than Stockfish's best **(P)**. The good moves are those within 50 centipawns of the best **(P)**. If all four lines are that close, the position is dropped. A mate counts as 1500 centipawns, and no score counts as more **(P)**, so keeping +20 instead of mating is not a mistake.
+  - It stops at 300 kept positions or 4,000 checked, whichever comes first **(P)**. The run is also cut off after 2 hours, and then keeps what it has.
   - `tools/mistakes.txt` has one line per kept position: `<FEN> | <good moves>`, such as `... w KQkq - 0 9 | e2e4 d2d4`.
   - `tools/mistakes.py count PROGRAM` gives every position to that build with `ucinewgame` and `go nodes 2000000` **(P)**, about what a move gets in our matches, and prints one line: how many of them it still gets wrong.
 - **Keep it simple:** Python's standard library only. The moves in our game files are written like `Nf3`. The script matches them to the legal moves that Stockfish lists with `go perft 1`, so nothing has to be installed.
@@ -626,7 +626,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Done when:** task check passes, `threads` is clean under `tsan`, the bench total is **unchanged**, and `tools/mutate.sh table` has every survivor dealt with.
 - **Commit:** `Add transposition table`, on `main`, no match
 
-### [ ] 4.6a Exchange evaluation on its own
+### [x] 4.6a Exchange evaluation on its own
 
 - **Who:** Dev B, alongside 4.1 and 4.2. It is exact logic that nothing uses yet, so it is the one part of this stage that is truly independent.
 - **Builds:** `seeAtLeast`, LLD 13, "Exchange evaluation".
