@@ -649,7 +649,7 @@ If more than 60% of self-play games are drawn **(P)**, switch to `UHO_4060_v4.ep
 |---|---|---|---|---|---|---|---|---|
 | 2027-01-10 | a1b2c3d | 9f8e7d6 | 0..5 | 3120 | +14.2 ± 7.9 | pass | 123456 | Example row |
 
-Results are `pass`, `fail`, `unclear`, `fixed` or `broken`.
+Results are `pass`, `fail`, `unclear`, `fixed` or `broken`. A match ended by hand gets no row from the script. The lead adds one with the result `stopped`: no verdict, so nothing is merged.
 
 ### Outside opponent
 
