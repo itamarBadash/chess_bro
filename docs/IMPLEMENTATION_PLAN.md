@@ -83,7 +83,18 @@ Work in the `asan` preset. It has asserts on, and catches memory mistakes as the
 - One task is normally one commit. Where a task is split between the devs, it is one commit each.
 - The author is the user, from the repo's Git config, for every agent. No AI attribution of any kind.
 - Devs commit only on their own branches. Only the lead changes `main`, and only after QA passes (section 5).
-- **Push only when the user says so.** The lead asks at the end of each stage, and at the backup points in stage 4. Only `main` is pushed.
+- **Push only when the user says so.** The lead asks at the end of each stage, and at the backup points in stage 4. Only `main` is pushed, by the steps below.
+
+### Pushing
+
+GitHub refuses to delete `main` or to rewrite its history, and takes a commit there only after its own check, `build-and-test`, has passed on that commit. So a push goes through a temporary branch. The user says yes first, and one yes covers all these steps.
+
+1. `git push origin main:refs/heads/check-main`
+2. Wait until `build-and-test` has passed on that commit.
+3. `git push origin <hash>:refs/heads/main`, with the same commit. It must be a fast-forward.
+4. `git push origin --delete check-main`, then confirm that `main` has the same hash here and on GitHub.
+
+If the check fails, `main` on GitHub stays as it was: fix the problem, and tell the user. If GitHub refuses step 3, stop and tell the user. Do not work around the rule.
 
 ### Match recipe: from task 3.4
 
@@ -531,7 +542,7 @@ One command for the standard checks, so that they run once per commit and everyb
 
 - **Who:** Dev A writes, and tests it between long runs
 - **Builds:** LLD 2, "Check script and CI": `tools/check.sh`, and a GitHub workflow that calls it on every push and pull request.
-- **Files:** `tools/check.sh`, `.github/workflows/check.yml`, LLD 2
+- **Files:** `tools/check.sh`, `.github/workflows/ci.yml` (first called `check.yml`), LLD 2
 - **Tests first:** run by hand: a clean tree passes; uncommitted changes are named in the last line; a failing test, a build error, a memory error in `asan` and a data race in `tsan` each fail; a wrong `--bench` fails; a refused lock and a CPU that is too old each give a clear message.
 - **Needs:** 3.2
 - **Done when:** all of those behave. The workflow counts as **untested** until a run on GitHub has passed, which needs an approved push.
@@ -669,7 +680,7 @@ The "condition function" is the small inline function in `shortcuts.h` that says
 
 **Laptop:** a match per row, 10 cores, 2 to 13 hours each. Overnight is ideal.
 
-**Backup points:** after 4.2, 4.6b, 4.11 and 4.16 are logged, the lead asks the user to approve a push of `main`. If the user says no, carry on without pushing.
+**Backup points:** after 4.2, 4.6b, 4.11 and 4.16 are logged, the lead asks the user to approve a push of `main` (section 2, "Pushing"). If the user says no, carry on without pushing.
 
 If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use whichever of rows 8 and 11 survived, and skip the task if neither did. For 4.18, if row 6 failed, keep its length limit anyway.
 

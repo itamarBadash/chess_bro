@@ -118,7 +118,7 @@ CTest registers two entries: `unit` (everything except `slow`) and `slow`.
 - It exits 0 for `PASS`, 1 for `FAIL`, and 2 if it could not start.
 - It runs no mutation runs, matches or speed measurements.
 
-`.github/workflows/check.yml` calls `tools/check.sh --slow --windows` on every push and pull request, on GitHub's `ubuntu-26.04` machine. The list of checks is only in the script. The workflow has no secrets and can only read the repository.
+`.github/workflows/ci.yml` calls `tools/check.sh --slow --windows` on every push and pull request, on GitHub's `ubuntu-26.04` machine. The list of checks is only in the script. The workflow has no secrets and can only read the repository. Its job is called `build-and-test`. GitHub accepts a commit on `main` only after that check has passed on it, so do not rename the job without changing the rule there. The plan has the push steps (section 2).
 
 ## 3. Basic types
 

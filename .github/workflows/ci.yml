@@ -1,11 +1,12 @@
-name: Check
+name: CI
 on: [push, pull_request]
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  # GitHub's rule for main requires a check with this name.
+  build-and-test:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
