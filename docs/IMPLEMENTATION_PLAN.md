@@ -641,7 +641,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Who:** Dev A. Dev B finishes 4.6a.
 - **Builds:** "Use in search" in LLD 12; `Features`; the `Hash` option; `hashfull`; `main` owning `Table`. The Table move goes in through the "move to try first" input from 2.6, so this task does **not** edit `moveorder`, which Dev B has in 4.6a. If that input turns out not to be enough, wait until 4.6a is merged.
 - **Files:** `search.h/.cpp`, `uci.h/.cpp`, `bench.h/.cpp`, `main.cpp`
-- **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8. Also a search that really reaches `MaxPly`, for example in a blocked pawn ending: no test could before, because without Table a line that long takes far too long. It covers the guard in `quiesce` and the size of `keys`. The guard in `search` can first be reached with the check extension (row 6), so its test comes there.
+- **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8. (A search that really reaches `MaxPly` was planned here too. It is not possible yet: without row 2, Table can hardly end a node early, and the longest line found was 52 half-moves of 128. It moves to 4.3, and if it is still out of reach there, to 4.7.)
 - **Needs:** 4.0, 4.1
 - **Done when:** LLD 9 test 8 still passes with all `Features` off, and the match passes.
 - **Commit:** `Use the transposition table in search`
@@ -658,11 +658,11 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 
 | Task | Dev | Row | Files besides `search.cpp` | Tests first | Needs | Commit |
 |---|---|---|---|---|---|---|
-| [ ] 4.3 | A | 2 Zero-window | | LLD 13, test 4 | 4.2 | `Add zero-window search` |
+| [ ] 4.3 | A | 2 Zero-window | | LLD 13, test 4; a search that reaches `MaxPly`, for the guard in `quiesce` and the size of `keys`, if it is affordable | 4.2 | `Add zero-window search` |
 | [ ] 4.4 | B | 3 Killers | `moveorder` | LLD 13, test 2, for the groups that exist so far | 4.3, 4.6a | `Try killer moves early` |
 | [ ] 4.5 | A | 4 History | `moveorder`, `shortcuts.h` | LLD 13, test 3; extend test 2 | 4.4 | `Order quiet moves by history` |
 | [ ] 4.6b | B | 5 Exchange evaluation | `moveorder` | Complete LLD 13, test 2; quiescence skips a losing capture | 4.5, 4.6a | `Use exchange evaluation in search` |
-| [ ] 4.7 | A | 6 Check extension | `shortcuts.h` | LLD 13, test 6 | 4.3 | `Extend checks` |
+| [ ] 4.7 | A | 6 Check extension | `shortcuts.h` | LLD 13, test 6; a search that reaches `MaxPly`, for the guard in `search`, and for the other two if 4.3 could not | 4.3 | `Extend checks` |
 | [ ] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
 | [ ] 4.9 | A | 8 Reverse futility | `shortcuts.h` | Condition function at and either side of its limit | 4.3 | `Add reverse futility pruning` |
 | [ ] 4.10 | B | 9 Null move | `shortcuts.h` | LLD 13, test 5, on the condition function; never twice in a row | 4.3 | `Add null move pruning` |
