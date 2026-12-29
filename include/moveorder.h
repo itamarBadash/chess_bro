@@ -10,8 +10,9 @@ namespace cb {
 using History = std::int16_t[2][64][64];
 
 // Gives every move a score, for pickMove. `first` is the move to try first. After it come noisy moves, the most
-// promising capture first, then the two killers, then other quiet moves, the best history first. If `first` or a killer
-// is not in the list, such as "no move", it changes nothing.
+// promising capture first, then the two killers, then other quiet moves, the best history first, and last the noisy
+// moves that lose material. Of the noisy moves, only those have a score below 0. If `first` or a killer is not in the
+// list, such as "no move", it changes nothing.
 void scoreMoves(const Position& pos, const MoveList& moves, Move first, const Move (&killers)[2],
                 const History& history, int (&scores)[256]);
 

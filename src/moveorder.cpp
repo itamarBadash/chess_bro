@@ -19,7 +19,7 @@ int gainOf(const Position& pos, Move m) {
 
 // The second part is from 16 * 100 - 5 to 16 * (900 + 800), so it never reaches another group.
 int noisyScore(const Position& pos, Move m) {
-    return NoisyScore + 16 * gainOf(pos, m) - typeOf(pos.pieceOn(m.from()));
+    return (seeAtLeast(pos, m, 0) ? NoisyScore : -NoisyScore) + 16 * gainOf(pos, m) - typeOf(pos.pieceOn(m.from()));
 }
 
 }  // namespace

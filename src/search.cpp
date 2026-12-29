@@ -229,6 +229,9 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, history, scores);
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
+        // Only noisy moves that lose material are left. One that Table suggests came first, and was searched.
+        // "<=" would be the same: a noisy move never has a score of 0.
+        if (features.shortcuts && !inCheck && scores[i] < 0) break;
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -quiesce(next, -beta, -alpha, ply + 1);

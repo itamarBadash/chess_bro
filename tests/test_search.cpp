@@ -302,8 +302,9 @@ TEST_CASE("exact position counts in tiny searches") {
         // depth 3 it gets no special place after a5a6. After Kg8 Kh5, a5a6 fails and Kf7 ends the node. So after
         // Kg8 Kg6, history puts a5a6 last, and Kf8 ends the node at once.
         {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {3, 10, 34}},
-        // Kxe2 is the best move at depth 1. In quiescence after d6d7, d7d8q still comes before it.
-        {"8/8/3P4/8/8/8/4p1k1/4K3 w - - 0 1", {4, 30}},
+        // Kxe2 is the best move at depth 1. In quiescence after d6d7, d7d8q still comes before it. After Kd2, e2e1q
+        // comes after the quiet e2e1r, because Kxe1 wins the queen. After either, White has only a pawn, less than after d6d7.
+        {"8/8/3P4/8/8/8/4p1k1/4K3 w - - 0 1", {4, 28}},
     };
     for (const auto& [fen, totals] : cases) {
         CAPTURE(fen);
@@ -741,14 +742,14 @@ TEST_CASE("the same mates are found with Table, also when it still holds an earl
 TEST_CASE("with Table, a cleared one gives exactly the same search again") {
     const Position pos = fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3");
     const auto engine = std::make_unique<Engine>(OnlyTable);
-    const SearchResult first = searchTo(*engine, 4, pos).result;
+    const SearchResult first = searchTo(*engine, 5, pos).result;
     engine->table.clear();
     engine->searcher.newGame();
-    const SearchResult second = searchTo(*engine, 4, pos).result;
+    const SearchResult second = searchTo(*engine, 5, pos).result;
     CHECK(first.nodes == second.nodes);
     CHECK(first.score == second.score);
     CHECK(first.best == second.best);
-    CHECK(first.nodes < searchTo(4, pos).result.nodes);  // it saves work, compared to no Table
+    CHECK(first.nodes < searchTo(5, pos).result.nodes);  // it saves work, compared to no Table
 }
 
 TEST_CASE("each finished depth reports how full Table is") {
@@ -1324,6 +1325,34 @@ TEST_CASE("each half-move has its own refutations") {
     int searches = 0;
     while (searches < 20 && firstTried(*engine) == "h6g7") ++searches;
     CHECK(searches == 8);
+}
+
+// Searches `root` to depth 1, `m` first and so with an open window. Returns what quiescence stored after `m`.
+static std::string quiescenceAfter(const char* fen, Move m, Features features, Move tableMove = {}) {
+    const Position root = fromFen(fen);
+    const auto engine = std::make_unique<Engine>(features);
+    plantMove(engine->table, root, m);
+    if (tableMove != Move{}) plantMove(engine->table, after(root, {m}), tableMove);
+    searchTo(*engine, 1, root);
+    return text(engine->table.probe(after(root, {m}).key(), 1));
+}
+
+TEST_CASE("quiescence skips captures that lose material, but not in check, and not with shortcuts off") {
+    // d4 covers e5, so f7e5 seems to lose a knight for a pawn. In fact d4 is pinned, so it wins the pawn.
+    constexpr Features OnlyShortcuts{true, false, true};
+    const char* const quiet = "3r2k1/5n2/8/4P3/3P4/2P5/8/2K5 w - - 0 1";
+    const Move c1d1 = makeMove(2, 3), f7e5 = makeMove(53, 36);
+    const std::string eval = std::to_string(evaluate(after(fromFen(quiet), {c1d1})));
+    CHECK(quiescenceAfter(quiet, c1d1, OnlyTable).starts_with("f7e5, exactly "));
+    CHECK(quiescenceAfter(quiet, c1d1, OnlyShortcuts) == "0000, exactly " + eval + ", eval " + eval + ", depth 0");
+    CHECK(quiescenceAfter(quiet, c1d1, Features{}).starts_with("0000, exactly " + eval));
+    // The move from Table is searched anyway: it was the best one in an earlier search.
+    CHECK(quiescenceAfter(quiet, c1d1, OnlyShortcuts, f7e5).starts_with("f7e5, exactly "));
+
+    // The same capture, now as an answer to the check from e5.
+    const char* const check = "3r4/5n2/5k2/8/3PP3/2P5/8/3K4 w - - 0 1";
+    for (const Features features : {OnlyTable, OnlyShortcuts, Features{}})
+        CHECK(quiescenceAfter(check, makeMove(28, 36), features).starts_with("f7e5, exactly "));
 }
 
 TEST_SUITE_END();

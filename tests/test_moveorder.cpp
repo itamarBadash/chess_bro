@@ -62,8 +62,8 @@ TEST_CASE("a bishop is worth exactly as much as a knight") {
 
 TEST_CASE("a promotion counts what the new piece gains over the pawn") {
     // Gains: queen 800, rook 400, bishop and knight 200. So b7b8q is worth less than taking a queen.
-    const Position pos = fromFen("r7/1P6/7k/3q4/8/8/8/K2Q4 w - - 0 1");
-    CHECK(toText(pickAll(pos, generated(pos, Gen::Noisy))) == "b7a8q b7a8r d1d5 b7b8q b7a8b b7a8n");
+    const Position pos = fromFen("n7/1P6/7k/3q4/8/8/8/K2Q4 w - - 0 1");
+    CHECK(toText(pickAll(pos, generated(pos, Gen::Noisy))) == "b7a8q d1d5 b7b8q b7a8r b7a8b b7a8n");
 }
 
 TEST_CASE("en passant counts as taking a pawn") {
@@ -89,9 +89,10 @@ TEST_CASE("equal moves and quiet moves keep the order they were generated in") {
         for (const int i : order) expected.add(moves.moves[i]);
         CHECK(toText(pickAll(pos, moves)) == toText(expected));
 
-        // The list has all noisy moves first, so the quiet ones after them stay where they were.
+        // The list has all noisy moves first. The quiet ones after them stay in their order.
         const int noisy = generated(pos, Gen::Noisy).size;
-        CHECK(std::is_sorted(order.begin() + noisy, order.end()));
+        std::erase_if(order, [&](int i) { return i < noisy; });
+        CHECK(std::is_sorted(order.begin(), order.end()));
     });
 }
 
@@ -171,6 +172,34 @@ TEST_CASE("other quiet moves are in the order of their history, all of them afte
     CHECK(toText(pickAll(pos, moves, {}, {}, others)) == "e4d5 e4e5 a1b1 a1a2 a1b2");
     const Position black = fromFen("7K/8/8/3p4/4P3/8/8/k7 b - - 0 1");
     CHECK(toText(pickAll(black, generated(black, Gen::Quiet), {}, {}, others)).starts_with("a1b2 "));
+}
+
+TEST_CASE("the whole order: Table move, good noisy moves, killers, history, losing noisy moves") {
+    // The pawn on d5 is covered by e6, the knight on g4 by h5, and a8 covers b8.
+    const Position pos = fromFen("r7/1P5k/4p3/3p3p/4P1n1/3R3B/8/K7 w - - 0 1");
+    const MoveList moves = generated(pos, Gen::All);
+    const Move a1a2 = makeMove(0, 8), a1b2 = makeMove(0, 9), h3g2 = makeMove(23, 14), d3d5 = makeMove(19, 35);
+    History history{};
+    for (auto& to : history[White])
+        for (std::int16_t& value : to) value = -16384;
+    history[White][0][1] = -16383;  // a1b1
+    auto order = [&](Move first) { return ' ' + toText(pickAll(pos, moves, first, {a1b2, a1a2}, history)) + ' '; };
+
+    // h3g4 is an even exchange, which counts as good. b7b8q would lose the pawn, and d3d5 a rook for a pawn.
+    const std::string usual = order({}), start = " b7a8q b7a8r b7a8b b7a8n h3g4 e4d5 a1b2 a1a2 a1b1 ";
+    CHECK(usual.starts_with(start));
+    CHECK(usual.ends_with(" b7b8q d3d5 "));
+    // The Table move comes first, even if it is a losing capture or a quiet move.
+    CHECK(order(d3d5).starts_with(" d3d5" + start));
+    CHECK(order(d3d5).ends_with(" b7b8q "));
+    CHECK(order(h3g2).starts_with(" h3g2" + start));
+
+    int scores[256];
+    scoreMoves(pos, moves, {}, {}, history, scores);
+    auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
+    CHECK(scoreOf(makeMove(23, 30)) == (1 << 28) + 16 * 300 - Bishop);
+    CHECK(scoreOf(d3d5) == -(1 << 28) + 16 * 100 - Rook);
+    CHECK(scoreOf(makeMove(49, 57, Promotion, Queen)) == -(1 << 28) + 16 * 800);
 }
 
 TEST_CASE("the history bonus grows with depth up to 1600") {
