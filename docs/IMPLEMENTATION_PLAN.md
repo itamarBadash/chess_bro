@@ -26,7 +26,7 @@ This is the order of work for building the engine, from an empty `src/` to stage
 4. The dev reads the LLD sections the task names, in full, before writing anything, and follows the recipes below.
 5. After QA passes the work, the lead merges it and ticks the box here.
 
-**"Needs"** means merged into `main`, not just written.
+**"Needs"** means merged into `main`, not just written. A task marked `[postponed]` was put off by the user: it is not done, and it blocks nothing.
 
 **Reading a task.** "LLD 5, tests 1-3" means tests 1 to 3 in the test list of LLD section 5. Unless a folder is given, `.h` files are in `include/` and `.cpp` files in `src/`. A part's tests always go in `tests/test_<part>.cpp`.
 
@@ -89,7 +89,7 @@ Work in the `asan` preset. It has asserts on, and catches memory mistakes as the
 
 1. **Dev:** branch from `main` as `try/<name>`. Write the feature's tests first, run the task check, and commit with the `Bench: N` line.
 2. **QA:** check the commit **before** the match, so hours are not spent on broken code.
-3. **Lead:** tell the user a match is ready and roughly how long it may take (section 4). They plug in the laptop and leave it alone.
+3. **Lead:** tell the user a match is ready, how many cores it takes and roughly how long (section 4), and **wait for a yes**. They plug in the laptop and leave it alone. In stage 4, first run `tools/mistakes.py count` (4.0) on `main` and on the branch, and put both counts in the match's `--note`.
 4. **Lead:** `flock -x /tmp/chess_bro.lock tools/match.sh try/<name>`, from `~/chess_bro`.
 5. **QA:** check that the new row in `docs/EXPERIMENTS.md` agrees with fastchess's own output.
 6. **Lead:**
@@ -140,6 +140,8 @@ Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, 
 | One training run | Unknown. Read it from the first superbatch, times 40 |
 | Two-thread and four-thread matches | Same number of games, 2 and 5 times slower per game |
 | One tuning group | 13 hours |
+| Collecting mistakes (4.0), once, on 2 cores | At most 2 hours |
+| Counting mistakes (4.0), per build, on 2 cores | 1 to 2 minutes |
 
 Mutation run times are also unknown until task 1.3. Write the measured time here if a part takes more than 10 minutes.
 
@@ -523,7 +525,7 @@ The search is built in an order that keeps a safety net under it. Plain rules co
 - **Done when:** a version against itself shows 0 within the error; the damaged version (queen worth 100, on a throwaway branch) loses clearly; section 4 of this plan has the measured games per hour. If over 60% of games are drawn, follow the LLD's book rule.
 - **Commit:** `Record first match results`
 
-### [ ] 3.3b Check script and CI
+### [x] 3.3b Check script and CI
 
 One command for the standard checks, so that they run once per commit and everybody trusts the same result.
 
@@ -535,7 +537,16 @@ One command for the standard checks, so that they run once per commit and everyb
 - **Done when:** all of those behave. The workflow counts as **untested** until a run on GitHub has passed, which needs an approved push.
 - **Commit:** `Add check script and CI`
 
-### [ ] 3.4 Clock experiment
+### [postponed] 3.4 Clock experiment
+
+**Postponed by the user on 2026-12-29. Not done, and neither change has passed.** It comes back as task 4.19b, when the search is a different one. The rest of this task is kept for then.
+
+- **First change:** played for 15,834 games, then stopped by hand without a verdict: +2.1 ± 4.0 Elo. It is not merged. Its branch `try/clock-divisor` is kept.
+- **Second change:** not built.
+- **Why it can wait:** in those games, search depth looks like the main weakness, not the clock. This is a reading of the games, not a proof.
+  - The median depth was only 5 to 7 half-moves. In the first 10 moves after the book, the old clock spent 0.47 seconds a move and the new one 0.35, and both had a median depth of 5.
+  - In 60% of the decisive games, the winner's own score went to +1.5 or more, and stayed there, within its first 30 moves after the book.
+  - A side that once claimed +3 went on to win 95% of the time.
 
 The script's first real use, because the engine spends its clock too fast.
 
@@ -552,14 +563,14 @@ The script's first real use, because the engine spends its clock too fast.
 - **Done when:** both matches are logged, and each change that passed is merged. The bench total is unchanged, because bench has no clock. If neither passes, keep the current formula and say so in the stage report.
 - **Commit:** `Spread the clock over more moves` and `Lower the hard time limit`, on branches `try/clock-divisor` and `try/clock-hard`
 
-Row 18 in stage 4 and the time group in 6.4 still come on top of the result.
+The time group in 6.4 still comes on top of the result.
 
 ### [ ] 3.5 Close stage 3
 
 - **Who:** The lead
 - **Does:** the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it. Compare the numbers in "How much QA checks" with stage 3's, to see whether the limits and the supervisor helped.
 - **Laptop:** 10 cores, 15 minutes per level
-- **Needs:** 3.4
+- **Needs:** 3.3b. Not 3.4, which is postponed.
 - **Done when:** the Stockfish result is logged, and the report has the comparison.
 - **Commit:** `Finish stage 3`
 - **User:** approves the push.
@@ -572,6 +583,27 @@ Every row of the LLD 13 table is one task, **in that order**, using the match re
 
 - **Some rows are foundations.** Rows 1 (Table), 2 (zero-window), 4 (history) and 5 (exchange evaluation) are used by later rows. If one of them does not pass, it is almost certainly a bug. Look for it, then **stop and ask the user**. Do not go on without it. Any other failed row is simply left out, and later formulas that mention it drop that term.
 - **Row 1 gains less than you may expect.** A Table hit can end a node only when the window is zero wide, and that hardly ever happens before row 2. Until then, Table mainly helps by suggesting the first move.
+
+### [ ] 4.0 Mistake collection
+
+A small set of positions where our engine went clearly wrong, so that we can see whether each row fixes any of them. **For information only.** Matches still decide what is merged. Otherwise we would tune the engine for this test.
+
+- **Who:** Dev B, before 4.6a. The lead runs the collection.
+- **Builds:** one script and one file.
+  - `tools/mistakes.py collect GAMES.pgn` picks random positions from games we already have, with a fixed seed and at most one per game. It takes only positions after the book where our engine's own score was within ±3 pawns. Stockfish searches each one for 2 million positions with `MultiPV` 4, and then our move alone, with `searchmoves` **(P)**.
+  - It keeps a position if our move was at least 150 centipawns worse than Stockfish's best **(P)**. The good moves are those within 50 centipawns of the best **(P)**. If all four lines are that close, the position is dropped.
+  - It stops at 300 kept positions or 4,000 checked, whichever comes first **(P)**.
+  - `tools/mistakes.txt` has one line per kept position: `<FEN> | <good moves>`, such as `... w KQkq - 0 9 | e2e4 d2d4`.
+  - `tools/mistakes.py count PROGRAM` gives every position to that build with `ucinewgame` and `go nodes 2000000` **(P)**, about what a move gets in our matches, and prints one line: how many of them it still gets wrong.
+- **Keep it simple:** Python's standard library only. The moves in our game files are written like `Nf3`. The script matches them to the legal moves that Stockfish lists with `go perft 1`, so nothing has to be installed.
+- **Files:** `tools/mistakes.py`, `tools/mistakes.txt`
+- **Tests first**, by hand: moves that need care (castling, promotion, en passant, two knights that can reach the same square); a three-line file where the right count is known; a program that crashes gives an error and not a count.
+- **Reading the count:** `main` starts near the worst possible count, because these positions were chosen where it failed. Any different build therefore fixes some of them by chance, so a small drop means nothing.
+- **Stage 5:** these positions may be used as starting positions for our own self-play games. Stockfish's scores and moves are **never** training targets: the net learns only from our own engine's games.
+- **Laptop:** 2 cores for at most 2 hours, once. This is an estimate, not a measurement. Before the run, tell the user the cores and the time, and wait for a yes.
+- **Needs:** stage 3
+- **Done when:** the file is there, someone has looked over 20 of its positions, and the count for `main` is written here.
+- **Commit:** `Add mistake collection`, on `main`, no match
 
 ### [ ] 4.1 Table on its own
 
@@ -599,7 +631,7 @@ Every row of the LLD 13 table is one task, **in that order**, using the match re
 - **Builds:** "Use in search" in LLD 12; `Features`; the `Hash` option; `hashfull`; `main` owning `Table`. The Table move goes in through the "move to try first" input from 2.6, so this task does **not** edit `moveorder`, which Dev B has in 4.6a. If that input turns out not to be enough, wait until 4.6a is merged.
 - **Files:** `search.h/.cpp`, `uci.h/.cpp`, `bench.h/.cpp`, `main.cpp`
 - **Tests first:** LLD 12, tests 7 and 8; the rest of LLD 10, test 8. Also a search that really reaches `MaxPly`, for example in a blocked pawn ending: no test could before, because without Table a line that long takes far too long. It covers the guard in `quiesce` and the size of `keys`. The guard in `search` can first be reached with the check extension (row 6), so its test comes there.
-- **Needs:** 4.1
+- **Needs:** 4.0, 4.1
 - **Done when:** LLD 9 test 8 still passes with all `Features` off, and the match passes.
 - **Commit:** `Use the transposition table in search`
 
@@ -643,11 +675,19 @@ The "condition function" is the small inline function in `shortcuts.h` that says
 
 If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use whichever of rows 8 and 11 survived, and skip the task if neither did. For 4.18, if row 6 failed, keep its length limit anyway.
 
+### [ ] 4.19b Clock settings again
+
+- **Who:** Dev B builds, the lead runs the matches.
+- **Does:** both changes of the postponed task 3.4, in the same order and one match each, right after row 18. Each is built and tested against `main` as it is then, because the search will be different. The result from stage 3 does not count here.
+- **Files, tests, laptop, commits:** as in 3.4. Build the first change again on `main`, and use the old branch `try/clock-divisor` only as an example.
+- **Needs:** 4.19
+- **Done when:** both matches are logged, and each change that passed is merged.
+
 ### [ ] 4.20 Second chances
 
 - **Who:** The dev who wrote the row.
 - **Does:** retry each failed row once, with one changed number or a fix, using the match recipe.
-- **Needs:** 4.3 to 4.19
+- **Needs:** 4.3 to 4.19b
 - **Done when:** every failed row has had one retry, and the results are logged.
 - **Commit:** as for the row itself
 
