@@ -11,3 +11,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-28 | 98f9cf4 | d1e1b06 | 0..5 | 15834 | +2.1 ± 4.0 | stopped | 1715701 | Clock spread over 40 moves instead of 25. Undecided, not merged. Stopped by hand after 5 h 21 min, because the user needed the PC: 18 games at once made it unusable. 6128 wins, 6031 losses, 3675 draws, no broken games. The test stood at -0.31, between -2.94 (fail) and +2.94 (pass). Median clock left after 20 and 40 moves: new 44.0% and 20.6%, old 26.5% and 7.4% |
 | 2026-12-29 | 5754c81 | sf-1320 | fixed | 400 | +582.7 ± 110.7 | fixed | 1715701 | Against Stockfish 17.1 at level 1320: 386 wins, 13 losses, 1 draw |
 | 2026-12-29 | 5754c81 | sf-1920 | fixed | 400 | +108.5 ± 36.0 | fixed | 1715701 | Against Stockfish 17.1 at level 1920: 255 wins, 134 losses, 11 draws |
+| 2026-12-29 | e05973d | 1212ab4 | 0..5 | 552 | +105.7 ± 25.1 | pass | 876846 | Row 1: Table in search. Mistakes: new 229, old 265 of 300 |

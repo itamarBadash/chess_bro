@@ -135,11 +135,12 @@ Everything else is done by the building session.
 
 ## 4. What keeps the laptop busy
 
-Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, or **2,800 games an hour** with 18 at once. 23% of them were drawn, so the opening book stays. Since then the limit is 10 cores in total (DESIGN.md section 2), so matches play 10 games at once. That should give about **1,550 games an hour**, and the match times below follow from it. Replace it with the measured number after the first match at 10. The number of games a match needs, and the other rows, are still estimates.
+Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, or **2,800 games an hour** with 18 at once. 23% of them were drawn, so the opening book stays. Since then the limit is 10 cores in total (DESIGN.md section 2), so matches play 10 games at once. The match of 4.2 measured **1,590 games an hour** that way. The match times below were worked out for 1,550, which is close enough. The number of games a match needs, and the other rows, are still estimates.
 
 | Run | Rough time |
 |---|---|
-| Match, change is worth about +20 Elo | 2 hours |
+| Match, change is worth about +100 Elo | 21 minutes, measured in 4.2 |
+| Match, about +20 Elo | 2 hours |
 | Match, about +10 Elo | 4 hours |
 | Match, about +5 or 0 Elo | 11 hours |
 | Match, about +2.5 Elo (the hardest to tell apart) | Often the full 13 hours, and then "unclear" |
@@ -637,7 +638,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Done when:** task check passes, the bench total is **unchanged**, and a mutation run on `moveorder` leaves no unexplained survivor in the exchange code.
 - **Commit:** `Add exchange evaluation`, on `main`, no match
 
-### [ ] 4.2 Row 1: Table in search
+### [x] 4.2 Row 1: Table in search
 
 - **Who:** Dev A. Dev B finishes 4.6a.
 - **Builds:** "Use in search" in LLD 12; `Features`; the `Hash` option; `hashfull`; `main` owning `Table`. The Table move goes in through the "move to try first" input from 2.6, so this task does **not** edit `moveorder`, which Dev B has in 4.6a. If that input turns out not to be enough, wait until 4.6a is merged.
