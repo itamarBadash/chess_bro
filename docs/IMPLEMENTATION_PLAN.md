@@ -91,7 +91,7 @@ Work in the `asan` preset. It has asserts on, and catches memory mistakes as the
 2. **QA:** check the commit **before** the match, so hours are not spent on broken code.
 3. **Lead:** tell the user a match is ready, how many cores it takes and roughly how long (section 4), and **wait for a yes**. They plug in the laptop and leave it alone. In stage 4, first run `tools/mistakes.py count` (4.0) on `main` and on the branch, and put both counts in the match's `--note`.
 4. **Lead:** `flock -x /tmp/chess_bro.lock tools/match.sh try/<name>`, from `~/chess_bro`.
-5. **QA:** check that the new row in `docs/EXPERIMENTS.md` agrees with fastchess's own output.
+5. **Lead:** compare the new row in `docs/EXPERIMENTS.md` with the end of `fastchess.log`. The script wrote the row, so it gets no QA check. A row written by hand gets a short one.
 6. **Lead:**
    - **Pass:** `git merge --ff-only try/<name>` on `main`. The commit keeps its hash, so the log stays correct.
    - **Fail or unclear:** leave the branch unmerged.
@@ -131,11 +131,11 @@ Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, 
 | Match, change is worth about +20 Elo | 2 hours |
 | Match, about +10 Elo | 4 hours |
 | Match, about +5 or 0 Elo | 11 hours |
-| Match, about +2.5 Elo (the hardest to tell apart) | 18 hours |
-| Match that reaches the 40,000 game limit | 26 hours |
+| Match, about +2.5 Elo (the hardest to tell apart) | Often the full 13 hours, and then "unclear" |
+| Match that reaches the 20,000 game limit | 13 hours |
 | `--fixed 2000` | 80 minutes |
 | `--anchor` with 400 games | 11 to 14 minutes, measured in 3.5 |
-| **All of stage 4** (18 rows with a match each) | 4 to 9 days of running, best spread over nights |
+| **All of stage 4** (18 rows with a match each) | 4 to 9 days of running, best spread over nights. This was estimated for the old limit of 40,000 games, so it should be less |
 | Data: round 1, 2, 3 and later | 9, 18 and 30 hours |
 | One training run | Unknown. Read it from the first superbatch, times 40 |
 | Two-thread and four-thread matches | Same number of games, 2 and 5 times slower per game |
@@ -219,7 +219,7 @@ In stage 2, QA made 339 tool calls against the devs' 155. Over stages 1 and 2, 2
 | Check | For | Budget |
 |---|---|---|
 | **Full** | Engine code: rules, search, evaluation, threads, time budget, UCI, table, net. Data. Closing a stage, with its report | 20 minutes and 25 tool calls |
-| **Short** | Scripts, changes to tests only, a match's log row, conflicts after a rebase | 5 minutes and 8 tool calls |
+| **Short** | Scripts, changes to tests only, a log row written by hand, conflicts after a rebase | 8 tool calls. No time limit: in stage 3 these took 7 to 8 minutes without going over their calls |
 | **None** | Documents, except the stage report | |
 
 - **Waiting does not count:** time spent on a required long run, such as `slow`, a mutation run or a match, is outside the budget.
@@ -258,7 +258,7 @@ It reads the task, the report and the commit. It does not replace the rule that 
 | **Rules of chess** (1.4 to 1.9, and any later change to those files) | All perft counts, including `slow`, from `tools/check.sh --slow` |
 | **Parts on the mutation list** | Reruns `tools/mutate.sh` when the part is finished, and judges every "harmless" comment |
 | **Speed-only or unused code** | The bench total is exactly the same as on `main` |
-| **Search change with a match** | Before: the `Bench: N` line is right, the minimax test still passes with `Features` off, and only one row has changed. After: the log row matches fastchess's output, with no broken games |
+| **Search change with a match** | Before: the `Bench: N` line is right, the minimax test still passes with `Features` off, and only one row has changed |
 | **Scripts** | Runs every failure case by hand, and reads the script for anything that could overwrite or delete work |
 | **Data and nets** | Reads 100 random lines, reruns `validate`, checks file sizes, and reruns the "matches the trainer" test |
 | **Closing a stage** | Goes through DESIGN.md's "Done when" for the stage, line by line. Checks every claim in the stage's section of `docs/PROGRESS.md` against the repo and its own results |
@@ -558,7 +558,7 @@ The script's first real use, because the engine spends its clock too fast.
 - **Files:** `timebudget.cpp`, `tests/test_timebudget.cpp`, LLD 8 in the same commit
 - **Tests first:** LLD 8, tests 1-5, with the hand-worked numbers of test 1 changed first
 - **Also log**, in the row's note: median clock left after 20 and 40 engine moves for both versions, worked out from the move times in the PGN.
-- **Laptop:** 10 cores, 2 to 18 hours per match, like any small change (section 4)
+- **Laptop:** 10 cores, 2 to 13 hours per match, like any small change (section 4)
 - **Needs:** 3.3
 - **Done when:** both matches are logged, and each change that passed is merged. The bench total is unchanged, because bench has no clock. If neither passes, keep the current formula and say so in the stage report.
 - **Commit:** `Spread the clock over more moves` and `Lower the hard time limit`, on branches `try/clock-divisor` and `try/clock-hard`
@@ -639,10 +639,8 @@ A small set of positions where our engine went clearly wrong, so that we can see
 
 **How two devs share this.** The rows are a chain, and nearly all of them edit `search.cpp`, so two rows are never *built* at once. The devs take turns instead:
 
-- While one dev's row is with QA or in its match, that code is frozen. The other dev reads the LLD for the next row and drafts it, starting from the frozen branch. They cannot build during the match.
-- Before drafting, they note the commit they start from: `git rev-parse HEAD`.
-- When the result is in, they commit the draft and move it to `main` with `git rebase --onto main <that commit>`. This is right whether the earlier row passed, failed or was changed after a failed check. A plain `git rebase main` is **not**: it would carry a failed row along.
-- Before building, `git log main..HEAD` must show only the draft's own commit. Then they build, test and hand over.
+- While one dev's row is with QA or in its match, the other dev reads the LLD for the next row, and writes no code yet. A draft on top of a row that then fails has to be taken apart again, which costs more than it saves.
+- When the result is in and `main` is final, the other dev branches from `main` and builds the next row.
 - Only one row is ever waiting for a match.
 
 Each is one commit on its own branch, then the match recipe. Starting formulas are in LLD 13. All numbers go in `shortcuts.h`, which row 4 creates. From row 6 on, LLD 13 test 6 is part of the task check for every row.
@@ -669,7 +667,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 
 The "condition function" is the small inline function in `shortcuts.h` that says whether a shortcut applies. These tests check that it is wired up correctly. Whether the numbers are good is a question for the match, so `shortcuts.h` gets no mutation run.
 
-**Laptop:** a match per row, 10 cores, 2 to 26 hours each. Overnight is ideal.
+**Laptop:** a match per row, 10 cores, 2 to 13 hours each. Overnight is ideal.
 
 **Backup points:** after 4.2, 4.6b, 4.11 and 4.16 are logged, the lead asks the user to approve a push of `main`. If the user says no, carry on without pushing.
 
@@ -686,15 +684,15 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 ### [ ] 4.20 Second chances
 
 - **Who:** The dev who wrote the row.
-- **Does:** retry each failed row once, with one changed number or a fix, using the match recipe.
+- **Does:** retry a failed row once, using the match recipe, but only if there is a concrete reason to think that a bug or a badly chosen number made it fail. The reason is written down first. Other failed rows stay out.
 - **Needs:** 4.3 to 4.19b
-- **Done when:** every failed row has had one retry, and the results are logged.
+- **Done when:** every failed row has either a logged retry or one line here saying why it gets none.
 - **Commit:** as for the row itself
 
 ### [ ] 4.21 Close stage 4
 
-- **Who:** Dev A takes `search`, Dev B takes `moveorder` and `table`. The lead runs the rest.
-- **Does:** mutation runs on `search`, `moveorder` and `table`; `unit` in `asan`; `threads` in `tsan`; compliance; `slow`; the `windows` build with the same bench total; 400 games against Stockfish. Write the stage report (section 5), and have QA check it.
+- **Who:** Dev A takes `search`, Dev B takes `moveorder` (and `table`, if needed). The lead runs the rest.
+- **Does:** mutation runs on `search` and `moveorder`, and on `table` only if it changed after 4.1; one `tools/check.sh --slow --windows`, which covers the tests, the sanitizers and the Windows build; the bench total of the Windows program; compliance; 400 games against Stockfish, starting at level 1920 or higher. Write the stage report (section 5), and have QA check it.
 - **Laptop:** under an hour, plus the mutation runs
 - **Needs:** 4.20
 - **Done when:** all clean, and the Stockfish result is logged.
