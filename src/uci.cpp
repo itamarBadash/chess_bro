@@ -5,6 +5,7 @@
 #include "movegen.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <limits>
@@ -18,6 +19,8 @@ namespace cb {
 namespace {
 
 using Words = std::vector<std::string>;
+
+constexpr int MostHash = 32768;  // MB
 
 Words split(std::string_view line) {
     if (line.ends_with('\r')) line.remove_suffix(1);
@@ -52,6 +55,11 @@ std::optional<Move> findMove(const Position& pos, std::string_view text) {
 std::string join(Words::const_iterator begin, Words::const_iterator end) {
     std::string text;
     for (auto word = begin; word != end; ++word) text += (word == begin ? "" : " ") + *word;
+    return text;
+}
+
+std::string lowerCase(std::string text) {
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
     return text;
 }
 
@@ -121,7 +129,8 @@ std::string infoLine(const SearchInfo& info) {
     }
     // nodes * 1000 fits until 18 * 10^15 positions, which takes years of searching.
     const auto ms = std::uint64_t(std::max<std::int64_t>(1, info.timeMs));
-    text << " nodes " << info.nodes << " nps " << info.nodes * 1000 / ms << " time " << info.timeMs << " pv";
+    text << " nodes " << info.nodes << " nps " << info.nodes * 1000 / ms << " hashfull " << info.hashFull << " time "
+         << info.timeMs << " pv";
     for (const Move m : info.line) text << ' ' << toText(m);
     return text.str();
 }
@@ -152,12 +161,15 @@ bool Uci::execute(const Words& words) {
     if (name == "uci") {
         out.line("id name chess_bro " CHESS_BRO_VERSION);
         out.line("id author itaba");
+        out.line("option name Hash type spin default " + std::to_string(DefaultHash) + " min 1 max " +
+                 std::to_string(MostHash));
         out.line("uciok");
     } else if (name == "isready") {
         out.line("readyok");
     } else if (name == "ucinewgame") {
         endSearch();
-        searcher->newGame();  // does nothing before stage 4, so no test can tell
+        searcher->newGame();  // does nothing before row 3 of stage 4, so no test can tell
+        table.clear();
         pos = Position::start();
         earlierKeys.clear();  // only for tidiness: a search from the start position never looks at them
     } else if (name == "stop") {
@@ -206,7 +218,17 @@ bool Uci::setOption(const Words& words) {
     endSearch();
     const auto value = std::find(words.begin(), words.end(), "value");
     if (value - words.begin() < 3 || words[1] != "name") return complain("usage: setoption name N value V");
-    return complain("unknown option: " + join(words.begin() + 2, value));  // there are none until stage 4
+    const std::string name = join(words.begin() + 2, value);
+    if (lowerCase(name) != "hash") return complain("unknown option: " + name);
+    return setHash(value == words.end() ? "" : join(value + 1, words.end()));
+}
+
+bool Uci::setHash(const std::string& value) {
+    const std::int64_t megabytes = readNumber(value).value_or(0);
+    if (megabytes < 1 || megabytes > MostHash)
+        return complain("Hash must be a whole number from 1 to " + std::to_string(MostHash));
+    if (!table.resize(std::size_t(megabytes))) return complain("not enough memory for Hash " + value + ", using 16 MB");
+    return true;
 }
 
 bool Uci::showPerft(const Words& words) {
@@ -245,7 +267,7 @@ bool Uci::runBench(const Words& words) {
     endSearch();
     const std::int64_t depth = words.size() > 1 ? readNumber(words[1]).value_or(0) : BenchDepth;
     if (depth < 1 || depth >= MaxPly) return complain("usage: bench [depth], with a depth from 1 to 127");
-    bench(int(depth), out);
+    bench(int(depth), table, out);
     return true;
 }
 

@@ -18,15 +18,17 @@ static std::string replies(const std::string& input) {
     std::istringstream in(input);
     std::ostringstream os;
     Output out(os);
-    Uci(out).run(in);
+    Table table(1);
+    Uci(table, out).run(in);
     return os.str();
 }
 
 TEST_CASE("bench returns the same total twice, and prints it with the speed") {
     std::ostringstream os;
     Output out(os);
+    Table table(1);
     const auto begin = std::chrono::steady_clock::now();
-    const std::uint64_t total = bench(2, out);
+    const std::uint64_t total = bench(2, table, out);
     const std::chrono::duration<double> atMost = std::chrono::steady_clock::now() - begin;
 
     const std::string text = os.str(), bothLines = "Bench: " + std::to_string(total) + "\nSpeed: ";
@@ -36,8 +38,8 @@ TEST_CASE("bench returns the same total twice, and prints it with the speed") {
     REQUIRE(speed.find_first_not_of("0123456789") == std::string::npos);
     CHECK(std::stoull(speed) >= std::uint64_t(double(total) / atMost.count()));
 
-    CHECK(bench(2, out) == total);
-    CHECK(bench(1, out) < total);
+    CHECK(bench(2, table, out) == total);
+    CHECK(bench(1, table, out) < total);
 }
 
 TEST_CASE("bench adds up all its positions") {
@@ -46,21 +48,23 @@ TEST_CASE("bench adds up all its positions") {
     limits.depth = 2;
     const std::atomic<bool> stop = false;
     std::string error;
+    Table table(1);
     std::uint64_t both = 0;
     for (const char* fen : {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                             "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"})
-        both += std::make_unique<Searcher>()
+        both += std::make_unique<Searcher>(table)
                     ->run(Position::fromFen(fen, error).value(), {}, limits, stop, [](const SearchInfo&) {})
                     .nodes;
     std::ostringstream os;
     Output out(os);
-    CHECK(bench(2, out) > both);
+    CHECK(bench(2, table, out) > both);
 }
 
 TEST_CASE("bench gives the same total after other searches, and ends a search that is running") {
     std::ostringstream os;
     Output out(os);
-    const std::string line = "Bench: " + std::to_string(bench(3, out)) + '\n';
+    Table table(1);
+    const std::string line = "Bench: " + std::to_string(bench(3, table, out)) + '\n';
 
     const std::string text = replies("bench 3\n"
                                      "position startpos moves e2e4 c7c5\ngo depth 4\nbench 3\n"
@@ -83,14 +87,16 @@ TEST_CASE("bench takes a depth from 1 to 127") {
     }
     std::ostringstream os;
     Output out(os);
-    CHECK(Uci(out).runOnce("bench 1") == 0);
-    CHECK(Uci(out).runOnce("bench 0") == 1);
+    Table table(1);
+    CHECK(Uci(table, out).runOnce("bench 1") == 0);
+    CHECK(Uci(table, out).runOnce("bench 0") == 1);
 }
 
 TEST_CASE("bench without a depth uses the standard one") {
     std::ostringstream os;
     Output out(os);
-    const std::uint64_t total = bench(BenchDepth, out);
+    Table table(1);
+    const std::uint64_t total = bench(BenchDepth, table, out);
     CHECK(replies("bench").starts_with("Bench: " + std::to_string(total) + '\n'));
 }
 

@@ -5,7 +5,8 @@
 
 int main(int argc, char** argv) {
     cb::Output out(std::cout);
-    cb::Uci uci(out);
+    cb::Table table(cb::DefaultHash);
+    cb::Uci uci(table, out);
     if (argc == 1) {
         uci.run(std::cin);
         return 0;

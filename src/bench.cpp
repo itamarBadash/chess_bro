@@ -27,8 +27,9 @@ constexpr const char* Positions[] = {
     "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
 };
 
-std::uint64_t bench(int depth, Output& out) {
-    const auto searcher = std::make_unique<Searcher>();
+std::uint64_t bench(int depth, Table& table, Output& out) {
+    table.clear();
+    const auto searcher = std::make_unique<Searcher>(table);
     searcher->newGame();
     Limits limits;
     limits.depth = depth;

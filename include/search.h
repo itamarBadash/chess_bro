@@ -1,6 +1,7 @@
 #pragma once
 
 #include "position.h"
+#include "table.h"
 
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,11 @@ struct SearchResult {
 };
 using InfoCallback = std::function<void(const SearchInfo&)>;
 
+// Tests turn these off.
+struct Features {
+    bool table = true, zeroWindow = true, shortcuts = true;
+};
+
 struct Frame {
     Move line[MaxPly + 1];  // best line from here
     int lineLength;
@@ -46,6 +52,7 @@ struct Frame {
 // Large, so always keep it on the heap.
 class Searcher {
 public:
+    explicit Searcher(Table& sharedTable, Features enabled = {}) : table(sharedTable), features(enabled) {}
     SearchResult run(const Position& root, std::vector<std::uint64_t> earlierKeys, const Limits& limits,
                      const std::atomic<bool>& stop, const InfoCallback& onInfo);
     void newGame() {}  // clears move-ordering memory
@@ -57,7 +64,12 @@ private:
     void enterNode(const Position& pos, int ply);
     bool isDraw(const Position& pos, int ply) const;
     void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
+    std::optional<TableHit> probe(const Position& pos, int ply) const;
+    // For a node that is complete. `alpha` is the one it started with, and `best` its score.
+    void store(const Position& pos, int depth, int alpha, int beta, int ply, int best, int eval);
 
+    Table& table;
+    const Features features;
     Frame frames[MaxPly + 1];         // one per half-move
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
     int rootIndex;                    // where the root is in `keys`

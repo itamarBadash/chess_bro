@@ -24,9 +24,10 @@ static std::string text(const std::optional<TableHit>& hit) {
 // ThreadSanitizer does not allow replacing its allocation functions. Under it, only the suite "threads" is run anyway.
 #if !__has_feature(thread_sanitizer)
 
-// Only Table allocates arrays with a special alignment, so these functions see its memory and nothing else. Tests use them
-// to look at the raw entries, and to decide how much memory there is. They expect one Table at a time.
-static std::atomic<std::size_t> memoryLimit{std::numeric_limits<std::size_t>::max()}, memoryUsed{0};
+// Only Table allocates arrays with a special alignment, so these functions see its memory and nothing else. Tests use
+// them to look at the raw entries, and to decide how much memory there is. They expect one Table at a time.
+// test_uci.cpp uses the first two as well.
+std::atomic<std::size_t> memoryLimit{std::numeric_limits<std::size_t>::max()}, memoryUsed{0};
 static std::atomic<void*> memory{nullptr};
 
 void* operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t&) noexcept {
@@ -314,7 +315,8 @@ TEST_CASE("threads that share a few groups only find what some thread stored") {
     const auto entryFor = [](std::uint64_t key, Move move) {
         SplitMix64 random{key << 16 | move.raw};
         const std::uint64_t r = random.next();
-        return TableHit{move, int(r % 20001) - 10000, int(r >> 16 & 0x3FFF), int(r >> 32 & 127), Bound(1 + (r >> 40) % 3)};
+        return TableHit{move, int(r % 20001) - 10000, int(r >> 16 & 0x3FFF), int(r >> 32 & 127),
+                        Bound(1 + (r >> 40) % 3)};
     };
     std::atomic<int> hits{0}, wrong{0};
     std::vector<std::thread> threads;

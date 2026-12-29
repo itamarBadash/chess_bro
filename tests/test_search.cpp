@@ -9,12 +9,15 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace cb;
@@ -28,29 +31,37 @@ static Position fromFen(std::string_view fen) {
     return *pos;
 }
 
+// A Searcher with its own Table. Most tests are about the plain search, so they turn everything else off.
+constexpr Features Plain{false, false, false}, OnlyTable{true, false, false};
+struct Engine {
+    Table table{1};
+    Searcher searcher;
+    explicit Engine(Features features = Plain) : searcher(table, features) {}
+};
+
 struct Outcome {
     SearchResult result;
     std::vector<SearchInfo> infos;  // one for each finished depth
 };
 
-static Outcome searchWith(Searcher& searcher, const Position& pos, const Limits& limits,
+static Outcome searchWith(Engine& engine, const Position& pos, const Limits& limits,
                           const std::vector<std::uint64_t>& earlierKeys = {}, bool stopFirst = false) {
     Outcome outcome;
     const std::atomic<bool> stop = stopFirst;
-    outcome.result = searcher.run(pos, earlierKeys, limits, stop,
-                                  [&](const SearchInfo& info) { outcome.infos.push_back(info); });
+    outcome.result = engine.searcher.run(pos, earlierKeys, limits, stop,
+                                         [&](const SearchInfo& info) { outcome.infos.push_back(info); });
     return outcome;
 }
 
-static Outcome searchTo(Searcher& searcher, int depth, const Position& pos,
+static Outcome searchTo(Engine& engine, int depth, const Position& pos,
                         const std::vector<std::uint64_t>& earlierKeys = {}) {
     Limits limits;
     limits.depth = depth;
-    return searchWith(searcher, pos, limits, earlierKeys);
+    return searchWith(engine, pos, limits, earlierKeys);
 }
 
 static Outcome searchTo(int depth, const Position& pos, const std::vector<std::uint64_t>& earlierKeys = {}) {
-    return searchTo(*std::make_unique<Searcher>(), depth, pos, earlierKeys);
+    return searchTo(*std::make_unique<Engine>(), depth, pos, earlierKeys);
 }
 
 TEST_CASE("mate in 1") {
@@ -302,7 +313,7 @@ TEST_CASE("exact position counts in tiny searches") {
 TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
     const Position first = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
     const Position second = Position::start();
-    const auto used = std::make_unique<Searcher>();
+    const auto used = std::make_unique<Engine>();
     searchTo(*used, 4, first, {second.key(), second.key()});
     const Outcome again = searchTo(*used, 3, second), fresh = searchTo(3, second);
     REQUIRE(again.infos.size() == fresh.infos.size());
@@ -397,7 +408,7 @@ static bool isLegal(const Position& pos, Move m) {
 
 TEST_CASE("a position limit is exact, and the result is from the last finished depth") {
     const Position pos = Position::start();
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     const Outcome full = searchTo(*searcher, 4, pos);
     // Around the end of the first two depths, and around the 2,048 positions between looks at the clock.
     const std::uint64_t one = full.infos[0].nodes, two = full.infos[1].nodes;
@@ -429,7 +440,7 @@ TEST_CASE("stop set before starting still gives a legal move") {
     const Position pos = Position::start();
     Limits limits;
     limits.depth = 5;
-    const Outcome outcome = searchWith(*std::make_unique<Searcher>(), pos, limits, {}, true);
+    const Outcome outcome = searchWith(*std::make_unique<Engine>(), pos, limits, {}, true);
     CHECK(isLegal(pos, outcome.result.best));
     CHECK(outcome.result.nodes == 2048);  // the first time it looks
 }
@@ -440,7 +451,8 @@ TEST_CASE("stop set during a search ends it within 2,048 positions") {
     limits.depth = 5;
     std::atomic<bool> stop = false;
     std::uint64_t nodesAtStop = 0;
-    const SearchResult result = std::make_unique<Searcher>()->run(pos, {}, limits, stop, [&](const SearchInfo& info) {
+    const auto engine = std::make_unique<Engine>();
+    const SearchResult result = engine->searcher.run(pos, {}, limits, stop, [&](const SearchInfo& info) {
         if (info.depth != 3) return;
         stop = true;
         nodesAtStop = info.nodes;
@@ -456,7 +468,7 @@ TEST_CASE("the same search twice gives the same result") {
     Limits byDepth, byNodes;
     byDepth.depth = 3;
     byNodes.nodes = 5000;
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     for (const Limits& limits : {byDepth, byNodes}) {
         const SearchResult first = searchWith(*searcher, pos, limits).result;
         const SearchResult second = searchWith(*searcher, pos, limits).result;
@@ -481,7 +493,7 @@ static Limits startedAgo(std::int64_t ms) {
 static const char* const ManyQueens = "4k3/qqqqqqq1/8/8/8/8/QQQQQQQ1/4K3 w - - 0 1";
 
 TEST_CASE("time per move") {
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     Limits over = startedAgo(3'600'000);
     over.moveTimeMs = 1000;
     // The start position finishes depth 1 before the first look, and does not start depth 2.
@@ -499,7 +511,7 @@ TEST_CASE("time per move") {
 }
 
 TEST_CASE("the game clock of the side to move") {
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     // 10^10 ms on the clock: the soft limit is 2.4 * 10^8 ms and the hard limit 10^9.
     const std::int64_t clock = 10'000'000'030;
     const Position queens = fromFen(ManyQueens);
@@ -546,7 +558,7 @@ TEST_CASE("the game clock of the side to move") {
 }
 
 TEST_CASE("with several limits, the first one reached wins") {
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     const std::int64_t farAway = 1'000'000'000'000;
     Limits limits = startedAgo(3'600'000);
     limits.timeMs[White] = farAway;
@@ -566,7 +578,7 @@ TEST_CASE("a search that runs on the real clock uses its time, and ends") {
     Limits limits;
     limits.moveTimeMs = 80;
     limits.start = std::chrono::steady_clock::now();
-    const Outcome outcome = searchWith(*std::make_unique<Searcher>(), Position::start(), limits);
+    const Outcome outcome = searchWith(*std::make_unique<Engine>(), Position::start(), limits);
     CHECK(std::chrono::steady_clock::now() - limits.start >= std::chrono::milliseconds(50));
     CHECK(isLegal(Position::start(), outcome.result.best));
 }
@@ -574,7 +586,7 @@ TEST_CASE("a search that runs on the real clock uses its time, and ends") {
 
 TEST_CASE("the largest and smallest limits are safe") {
     const Position pos = Position::start();
-    const auto searcher = std::make_unique<Searcher>();
+    const auto searcher = std::make_unique<Engine>();
     const std::int64_t most = 1'000'000'000'000'000'000;
     for (const int movesToGo : {std::numeric_limits<int>::min(), 0, 1, std::numeric_limits<int>::max()}) {
         CAPTURE(movesToGo);
@@ -609,11 +621,11 @@ TEST_CASE("move ordering saves work, in the main search and in quiescence") {
     // Without ordering in quiescence, depth 1 takes 5.5 million positions here.
     limits.depth = 1;
     const Position captures = fromFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
-    CHECK(searchWith(*std::make_unique<Searcher>(), captures, limits).result.depth == 1);
+    CHECK(searchWith(*std::make_unique<Engine>(), captures, limits).result.depth == 1);
     // Without ordering below the root in the main search, depth 3 takes 139,000 here.
     limits.depth = 3;
     const Position pins = fromFen("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10");
-    CHECK(searchWith(*std::make_unique<Searcher>(), pins, limits).result.depth == 3);
+    CHECK(searchWith(*std::make_unique<Engine>(), pins, limits).result.depth == 3);
 }
 
 TEST_CASE("the previous best move is tried first at the root") {
@@ -623,6 +635,417 @@ TEST_CASE("the previous best move is tried first at the root") {
     CHECK(toText(outcome.infos[0].line[0]) == "a1a7");
     CHECK(toText(outcome.infos[1].line[0]) == "a1a7");
     CHECK(outcome.infos[1].score == 0);
+}
+
+// The rest is about Table.
+
+static Position after(Position pos, std::initializer_list<Move> moves) {
+    for (const Move m : moves) REQUIRE(pos.play(m));
+    return pos;
+}
+
+static std::string text(const std::optional<TableHit>& hit) {
+    if (!hit) return "miss";
+    constexpr const char* Bounds[] = {"none", "at most", "at least", "exactly"};
+    return toText(hit->move) + ", " + Bounds[int(hit->bound)] + " " + std::to_string(hit->score) + ", eval " +
+           std::to_string(hit->eval) + ", depth " + std::to_string(hit->depth);
+}
+
+static int staticEval(const Position& pos) { return pos.inCheck() ? NoScore : evaluate(pos); }
+
+// Puts a move into Table, in an entry whose score is never used: it is "at most" something very high.
+static void plantMove(Table& table, const Position& pos, Move m) {
+    table.store(pos.key(), 0, m, MateBound - 1, staticEval(pos), 0, Bound::Upper);
+}
+
+TEST_CASE("the same mates are found with Table, also when it still holds an earlier search") {
+    const struct { const char* fen; int score; } cases[] = {
+        {"6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", Mate - 1},
+        {"7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", Mate - 3},
+        {"7k/1R6/8/8/8/8/R7/6K1 b - - 0 1", -(Mate - 2)},
+    };
+    for (const Features features : {OnlyTable, Features{}}) {
+        const auto engine = std::make_unique<Engine>(features);
+        for (int round = 0; round < 2; ++round)
+            for (const auto& [fen, score] : cases)
+                for (int depth = 4; depth <= 5; ++depth) {
+                    CAPTURE(fen);
+                    CAPTURE(depth);
+                    CHECK(searchTo(*engine, depth, fromFen(fen)).result.score == score);
+                    CHECK(searchTo(*engine, depth, swapColors(fromFen(fen))).result.score == score);
+                }
+    }
+}
+
+TEST_CASE("with Table, a cleared one gives exactly the same search again") {
+    const Position pos = fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3");
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    const SearchResult first = searchTo(*engine, 4, pos).result;
+    engine->table.clear();
+    const SearchResult second = searchTo(*engine, 4, pos).result;
+    CHECK(first.nodes == second.nodes);
+    CHECK(first.score == second.score);
+    CHECK(first.best == second.best);
+    CHECK(first.nodes < searchTo(4, pos).result.nodes);  // it saves work, compared to no Table
+}
+
+TEST_CASE("each finished depth reports how full Table is") {
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    Limits limits;
+    limits.depth = 4;
+    const std::atomic<bool> stop = false;
+    int last = 0;
+    engine->searcher.run(Position::start(), {}, limits, stop, [&](const SearchInfo& info) {
+        last = info.hashFull;
+        CHECK(last == engine->table.hashFull());
+    });
+    CHECK(last > 0);
+}
+
+TEST_CASE("with Table off, nothing is read from it or stored in it") {
+    const Position pos = fromFen("7k/8/8/8/3K4/8/8/R7 w - - 0 1");
+    const auto engine = std::make_unique<Engine>();
+    const SearchResult plain = searchTo(*engine, 3, pos).result;
+    CHECK(engine->table.hashFull() == 0);
+    CHECK(text(engine->table.probe(pos.key(), 0)) == "miss");
+    for (const Move m : {makeMove(0, 1), makeMove(27, 28)})
+        engine->table.store(after(pos, {m}).key(), 0, Move{}, -900, -900, 100, Bound::Exact);
+    const SearchResult again = searchTo(*engine, 3, pos).result;
+    CHECK(again.score == plain.score);
+    CHECK(again.nodes == plain.nodes);
+}
+
+// White can only go to e1 or c1, and Black to g8, h7 or g7. No capture or check is near.
+constexpr Move D1e1 = makeMove(3, 4), D1c1 = makeMove(3, 2), E1f1 = makeMove(4, 5), C1b1 = makeMove(2, 1);
+constexpr Move H8g8 = makeMove(63, 62), H8h7 = makeMove(63, 55), H8g7 = makeMove(63, 54);
+
+struct Narrow {
+    Position root = Position::start(), node = root;  // node: after d1c1 h8h7
+    std::unique_ptr<Engine> engine = std::make_unique<Engine>(OnlyTable);
+    Outcome outcome;
+};
+
+// Before the last depth, 2 or 3, planted evaluations settle what every line is worth to White: 50 after d1e1, `others`
+// after d1c1 with g8 or g7, and `real` after d1c1 h8h7. That last node is searched when the first two are known, so its
+// window goes from 50 to `others`, normally one point. Then `plant` can put something there.
+static Narrow searchNarrow(int depth, int real, const std::function<void(Table&, const Position&)>& plant = {},
+                           int halfmove = 0, int others = 51) {
+    Narrow n;
+    n.root = fromFen("7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - " + std::to_string(halfmove) + " 90");
+    n.node = after(n.root, {D1c1, H8h7});
+    Table& table = n.engine->table;
+    // An entry that says nothing but the evaluation
+    auto plantEval = [&](const Position& pos, int forWhite) {
+        const int eval = pos.sideToMove() == White ? forWhite : -forWhite;
+        table.store(pos.key(), 0, Move{}, MateBound - 1, eval, 0, Bound::Upper);
+    };
+    Limits limits;
+    limits.depth = depth;
+    const std::atomic<bool> stop = false;
+    n.outcome.result = n.engine->searcher.run(n.root, {}, limits, stop, [&](const SearchInfo& info) {
+        n.outcome.infos.push_back(info);
+        if (info.depth != depth - 1) return;
+        REQUIRE(info.line[0] == D1e1);  // so that it comes first in the last depth too
+        for (const Move ours : {D1e1, D1c1})
+            for (const Move theirs : {H8g8, H8h7, H8g7}) {
+                const int value = ours == D1e1 ? 50 : theirs == H8h7 ? real : others;
+                const Position pos = after(n.root, {ours, theirs});
+                if (depth == 2) {
+                    plantEval(pos, value);
+                } else {
+                    plantEval(after(pos, {ours == D1e1 ? E1f1 : C1b1}), value);
+                    plantEval(after(pos, {makeMove(ours.to(), ours.from())}), -900);
+                }
+            }
+        plantMove(table, after(n.root, {D1c1}), H8g8);  // so that h8h7 does not come first
+        if (plant) plant(table, n.node);
+    });
+    return n;
+}
+
+static std::string bestOf(const Narrow& n) {
+    return toText(n.outcome.result.best) + " " + std::to_string(n.outcome.result.score);
+}
+
+TEST_CASE("the static evaluation in Table is used") {
+    for (const int depth : {2, 3}) {
+        CAPTURE(depth);
+        CHECK(bestOf(searchNarrow(depth, 51)) == "d1c1 51");
+        CHECK(bestOf(searchNarrow(depth, -500)) == "d1e1 50");
+    }
+}
+
+TEST_CASE("a hit ends a node if the window is one point wide, its depth is enough and its bound fits") {
+    // With `real` at -500, d1c1 is best only if the hit is used. With 51 it is best unless the hit is used.
+    struct Case {
+        int real, score;
+        Bound bound;
+        std::string expected;
+    };
+    for (const auto& [real, score, bound, expected] : {
+             Case{-500, 51, Bound::Lower, "d1c1 51"}, Case{-500, 51, Bound::Exact, "d1c1 51"},
+             Case{-500, 51, Bound::Upper, "d1e1 50"}, Case{-500, 700, Bound::Lower, "d1c1 51"},
+             Case{51, 50, Bound::Upper, "d1e1 50"}, Case{51, 50, Bound::Exact, "d1e1 50"},
+             Case{51, 50, Bound::Lower, "d1c1 51"}, Case{51, -700, Bound::Upper, "d1e1 50"},
+         })
+        for (const int nodeDepth : {0, 1})
+            for (const int hitDepth : {0, 1, 2}) {
+                CAPTURE(real);
+                CAPTURE(score);
+                CAPTURE(bound);
+                CAPTURE(nodeDepth);
+                CAPTURE(hitDepth);
+                const Narrow n = searchNarrow(2 + nodeDepth, real, [&](Table& table, const Position& node) {
+                    table.store(node.key(), 2, Move{}, score, real, hitDepth, bound);
+                });
+                CHECK(bestOf(n) == (hitDepth >= nodeDepth ? expected : real == 51 ? "d1c1 51" : "d1e1 50"));
+            }
+}
+
+TEST_CASE("a hit does not end a node close to the 50-move limit") {
+    for (const int depth : {2, 3}) {
+        CAPTURE(depth);
+        const auto plant = [](Table& table, const Position& node) {
+            table.store(node.key(), 2, Move{}, 51, -500, 50, Bound::Exact);
+        };
+        CHECK(bestOf(searchNarrow(depth, -500, plant, 87)) == "d1c1 51");  // 89 at the node
+        CHECK(bestOf(searchNarrow(depth, -500, plant, 88)) == "d1e1 50");
+    }
+}
+
+TEST_CASE("a hit never ends a node on the main line, or the root") {
+    for (const int depth : {2, 3}) {
+        CAPTURE(depth);
+        const Narrow n = searchNarrow(depth, -500, [&](Table& table, const Position&) {
+            const Position root = fromFen("7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - 0 90");
+            table.store(root.key(), 0, D1c1, 400, 0, 100, Bound::Exact);
+            table.store(after(root, {D1e1}).key(), 1, Move{}, 400, 0, 100, Bound::Exact);
+            table.store(after(root, {D1e1, H8g8}).key(), 2, Move{}, 400, 50, 100, Bound::Exact);
+        });
+        CHECK(bestOf(n) == "d1e1 50");
+        CHECK(int(n.outcome.infos.back().line.size()) == depth);
+    }
+}
+
+TEST_CASE("a hit does not end a node if the window is two points wide") {
+    for (const int depth : {2, 3}) {
+        const auto plant = [](Table& table, const Position& node) {
+            table.store(node.key(), 2, Move{}, 52, -500, 50, Bound::Exact);
+        };
+        CHECK(bestOf(searchNarrow(depth, -500, plant, 0, 52)) == "d1e1 50");
+    }
+}
+
+TEST_CASE("mate scores from Table count from the root") {
+    // Stored 5 half-moves from the root as mated in 9, so in 4 from there. In this search the node is at 2.
+    const Narrow n = searchNarrow(2, 51, [](Table& table, const Position& node) {
+        table.store(node.key(), 5, Move{}, -(Mate - 9), 51, 0, Bound::Exact);
+    });
+    CHECK(bestOf(n) == "d1e1 50");
+    const auto parent = n.engine->table.probe(after(n.root, {D1c1}).key(), 1);
+    REQUIRE(parent.has_value());
+    CHECK(parent->score == Mate - 6);
+}
+
+TEST_CASE("what each kind of node stores") {
+    const Narrow n = searchNarrow(3, -500);
+    auto entry = [&](std::initializer_list<Move> line) {
+        return text(n.engine->table.probe(after(n.root, line).key(), int(line.size())));
+    };
+    auto eval = [&](std::initializer_list<Move> line) { return std::to_string(evaluate(after(n.root, line))); };
+    CHECK(entry({}) == "d1e1, exactly 50, eval " + eval({}) + ", depth 3");
+    CHECK(entry({D1c1}) == "h8h7, at least 500, eval " + eval({D1c1}) + ", depth 2");
+    CHECK(entry({D1c1, H8g8}) == "c1b1, exactly 51, eval " + eval({D1c1, H8g8}) + ", depth 1");
+    CHECK(entry({D1c1, H8h7}) == "0000, at most -500, eval " + eval({D1c1, H8h7}) + ", depth 1");
+    // Quiescence
+    CHECK(entry({D1c1, H8g8, C1b1}) == "0000, exactly -51, eval -51, depth 0");
+    CHECK(entry({D1c1, H8h7, C1b1}) == "0000, at least 500, eval 500, depth 0");
+
+    // A score right at the end of the window, which is from 50 to 51
+    for (const int depth : {2, 3}) {
+        CAPTURE(depth);
+        for (const auto& [real, expected] : {std::pair{50, "0000, at most 50"}, std::pair{51, ", at least 51"}}) {
+            const Narrow edge = searchNarrow(depth, real);
+            CHECK(text(edge.engine->table.probe(edge.node.key(), 2)).find(expected) != std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("in quiescence, a capture that gets exactly the score we already had is not stored") {
+    // h8d8 d5c4 d8c8 already wins the bishop. h8h5 c8f5 h5f5 comes to the same score.
+    const Position pos = fromFen("2b4R/8/8/3k4/8/8/8/7K w - - 1 12");
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    searchTo(*engine, 1, pos);
+    const Position node = after(pos, {makeMove(63, 39), makeMove(58, 37)});
+    CHECK(text(engine->table.probe(node.key(), 2)).starts_with("0000, at most 440, "));
+}
+
+TEST_CASE("a static evaluation from Table is stored again") {
+    const Narrow n = searchNarrow(3, 51, [](Table& table, const Position& node) {
+        table.store(node.key(), 2, Move{}, MateBound - 1, 77, 0, Bound::Upper);
+    });
+    CHECK(n.engine->table.probe(n.node.key(), 2)->depth == 1);
+    CHECK(n.engine->table.probe(n.node.key(), 2)->eval == 77);
+}
+
+TEST_CASE("nodes in check, checkmate and stalemate are stored too") {
+    const Position mate = fromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");
+    const Position stalemate = fromFen("7k/p1p4P/p1p5/p1p3K1/P1P5/8/8/8 w - - 0 1");
+    for (const int depth : {1, 2}) {  // the mate is found in quiescence, then in the main search
+        const auto engine = std::make_unique<Engine>(OnlyTable);
+        searchTo(*engine, depth, mate);
+        const std::string rest = ", eval " + std::to_string(NoScore) + ", depth " + std::to_string(depth - 1);
+        CHECK(text(engine->table.probe(after(mate, {makeMove(3, 59)}).key(), 1)) ==
+              "0000, exactly " + std::to_string(-(Mate - 1)) + rest);
+    }
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    searchTo(*engine, 2, stalemate);
+    const auto hit = engine->table.probe(after(stalemate, {makeMove(38, 46)}).key(), 1);
+    REQUIRE(hit.has_value());
+    CHECK(hit->score == 0);
+    CHECK(hit->depth == 1);
+}
+
+TEST_CASE("every search makes older entries less valuable") {
+    // If the planted entry counted as new, it would be kept, because it is much deeper.
+    const Position root = fromFen("7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - 0 90");
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    for (const Move ours : {D1e1, D1c1})
+        for (const Move theirs : {H8g8, H8h7, H8g7}) {
+            const Position pos = after(root, {ours, theirs});
+            engine->table.store(pos.key(), 0, Move{}, 0, evaluate(pos), 100, Bound::Lower);
+        }
+    searchTo(*engine, 2, root);
+    int shallow = 0, upperOrLower = 0;
+    for (const Move ours : {D1e1, D1c1})
+        for (const Move theirs : {H8g8, H8h7, H8g7}) {
+            const auto hit = engine->table.probe(after(root, {ours, theirs}).key(), 2);
+            REQUIRE(hit.has_value());
+            shallow += hit->depth == 0;
+            upperOrLower += hit->depth == 0 && hit->bound != Bound::Exact;
+        }
+    CHECK(shallow >= 4);  // the three after d1e1, and at least one after d1c1
+    CHECK(upperOrLower >= 1);
+}
+
+TEST_CASE("a stopped search stores nothing for the nodes it did not finish") {
+    const Position pos = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
+    MoveList legal;
+    generateLegal(pos, legal);
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    auto entries = [&] {  // the root, then every position after one move
+        std::vector<std::string> all{text(engine->table.probe(pos.key(), 0))};
+        for (int i = 0; i < legal.size; ++i)
+            all.push_back(text(engine->table.probe(after(pos, {legal.moves[i]}).key(), 1)));
+        return all;
+    };
+    const Outcome one = searchTo(*engine, 1, pos);
+    const std::vector<std::string> finished = entries();
+    engine->table.clear();
+    const std::uint64_t both = searchTo(*engine, 2, pos).result.nodes;
+    REQUIRE(std::count(finished.begin(), finished.end(), "miss") == 0);
+
+    for (std::uint64_t nodes = 1; nodes < both; ++nodes) {
+        CAPTURE(nodes);
+        engine->table.clear();
+        Limits limits;
+        limits.depth = 2;
+        limits.nodes = nodes;
+        searchWith(*engine, pos, limits);
+        const std::vector<std::string> found = entries();
+        if (nodes > one.result.nodes) {
+            CHECK(found[0] == finished[0]);
+        } else {
+            CHECK(found[0] == "miss");
+            for (std::size_t i = 1; i < found.size(); ++i) CHECK((found[i] == "miss" || found[i] == finished[i]));
+        }
+    }
+}
+
+TEST_CASE("the move from Table is tried first") {
+    // Every line reaches the 50-move draw, and the first of equal moves is kept.
+    auto forEachMove = [](const Position& pos, auto check) {
+        MoveList legal;
+        generateLegal(pos, legal);
+        REQUIRE(legal.size > 1);
+        for (int i = 0; i < legal.size; ++i) {
+            CAPTURE(toText(legal.moves[i]));
+            check(*std::make_unique<Engine>(OnlyTable), legal.moves[i]);
+        }
+    };
+    const Position root = fromFen("7k/8/8/8/3K4/8/8/R7 w - - 99 90");
+    forEachMove(root, [&](Engine& engine, Move m) {
+        plantMove(engine.table, root, m);
+        CHECK(searchTo(engine, 1, root).result.best == m);
+    });
+
+    // In the main search below the root
+    const Position two = fromFen("8/8/8/4k3/8/8/8/R3K3 w - - 98 90");
+    const Position reply = after(two, {searchTo(1, two).result.best});
+    forEachMove(reply, [&](Engine& engine, Move m) {
+        plantMove(engine.table, reply, m);
+        CHECK(searchTo(engine, 2, two).infos.back().line == std::vector<Move>{searchTo(1, two).result.best, m});
+    });
+
+    // In quiescence: the check on a8 saves White, who is a rook down.
+    const Position down = fromFen("7k/8/8/8/8/1K6/6rr/R7 w - - 98 90");
+    const Move a1a8 = makeMove(0, 56);
+    forEachMove(after(down, {a1a8}), [&](Engine& engine, Move m) {
+        plantMove(engine.table, after(down, {a1a8}), m);
+        CHECK(searchTo(engine, 1, down).infos.back().line == std::vector<Move>{a1a8, m});
+    });
+}
+
+TEST_CASE("at the root, the previous best move goes before the move from Table") {
+    const Position pos = fromFen("7k/8/8/8/3K4/8/8/R7 w - - 98 90");  // depth 1 likes a1a7, at depth 2 all are equal
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    Limits limits;
+    limits.depth = 2;
+    const std::atomic<bool> stop = false;
+    const SearchResult result = engine->searcher.run(pos, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth == 1) plantMove(engine->table, pos, makeMove(0, 1));
+    });
+    CHECK(result.depth == 2);
+    CHECK(toText(result.best) == "a1a7");
+}
+
+TEST_CASE("a bad move planted in Table is never played") {
+    // Random numbers, and moves that leave the king in check, in the first two half-moves.
+    SplitMix64 random{1};
+    for (const char* fen : {"r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+                            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+                            "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+                            "4k3/8/8/8/8/8/4r3/3RK3 w - - 0 1"}) {
+        CAPTURE(fen);
+        const Position root = fromFen(fen);
+        const int expected = searchTo(2, root).result.score;
+        for (int round = 0; round < 10; ++round) {
+            const auto engine = std::make_unique<Engine>(OnlyTable);
+            auto plantBad = [&](const Position& pos) {
+                Move bad{std::uint16_t(random.next())};
+                MoveList moves;
+                generate(pos, Gen::All, moves);
+                for (int i = 0; i < moves.size && round % 2; ++i)
+                    if (!Position(pos).play(moves.moves[i])) bad = moves.moves[i];
+                if (!isLegal(pos, bad)) plantMove(engine->table, pos, bad);
+            };
+            plantBad(root);
+            MoveList legal;
+            generateLegal(root, legal);
+            for (int i = 0; i < legal.size; ++i) plantBad(after(root, {legal.moves[i]}));
+
+            const Outcome outcome = searchTo(*engine, 2, root);
+            CHECK(outcome.result.score == expected);
+            for (const SearchInfo& info : outcome.infos) {
+                Position pos = root;
+                REQUIRE(!info.line.empty());
+                for (const Move m : info.line) {
+                    REQUIRE(isLegal(pos, m));
+                    pos.play(m);
+                }
+            }
+        }
+    }
 }
 
 TEST_SUITE_END();

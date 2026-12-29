@@ -24,13 +24,20 @@ Budget budgetFor(const Limits& limits, Color us) {
     return budget;
 }
 
+// Does the hit settle this node? Never on the main line, where the window is wider than one point, so never at the root
+// either. Close to the 50-move limit old scores are not trusted, because the key says nothing about that count.
+bool settles(const TableHit& hit, const Position& pos, int depth, int alpha, int beta) {
+    return beta - alpha == 1 && hit.depth >= depth && pos.halfmove() < 90 &&
+           hit.bound != (hit.score >= beta ? Bound::Upper : Bound::Lower);
+}
+
 }  // namespace
 
 SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earlierKeys, const Limits& limits,
                            const std::atomic<bool>& stop, const InfoCallback& onInfo) {
     keys = std::move(earlierKeys);
     rootIndex = int(keys.size());
-    keys.resize(keys.size() + MaxPly + 1);  // no line gets long enough to test the size before task 4.2
+    keys.resize(keys.size() + MaxPly + 1);  // no test gets a line long enough to need the last one, see quiesce()
     nodes = 0;
     nodeLimit = limits.nodes > 0 ? limits.nodes : std::numeric_limits<std::uint64_t>::max();
     selDepth = 0;
@@ -39,6 +46,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     start = limits.start;
     stopRequest = &stop;
     stopped = false;
+    table.newSearch();
     rootBest = Move{};
     MoveList legal;
     generateLegal(root, legal);
@@ -52,7 +60,8 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
         const Frame& frame = frames[0];
         rootBest = frame.line[0];
         result = {rootBest, score, depth, nodes};
-        onInfo({depth, selDepth, score, nodes, elapsedMs(), 0, {frame.line, frame.line + frame.lineLength}});
+        onInfo({depth, selDepth, score, nodes, elapsedMs(), table.hashFull(),
+                {frame.line, frame.line + frame.lineLength}});
         if (elapsedMs() >= budget.softMs) break;  // no test can hit the exact millisecond where ">" differs
     }
     result.nodes = nodes;
@@ -98,6 +107,18 @@ void Searcher::recordMove(Move m, int ply) {
     frame.lineLength = child.lineLength + 1;
 }
 
+std::optional<TableHit> Searcher::probe(const Position& pos, int ply) const {
+    return features.table ? table.probe(pos.key(), ply) : std::nullopt;
+}
+
+void Searcher::store(const Position& pos, int depth, int alpha, int beta, int ply, int best, int eval) {
+    if (!features.table) return;
+    const Frame& frame = frames[ply];
+    const Move m = frame.lineLength > 0 ? frame.line[0] : Move{};  // none if nothing raised alpha
+    const Bound bound = best >= beta ? Bound::Lower : best > alpha ? Bound::Exact : Bound::Upper;
+    table.store(pos.key(), ply, m, best, eval, depth, bound);
+}
+
 int Searcher::search(const Position& pos, int depth, int alpha, int beta, int ply) {
     if (depth <= 0) return quiesce(pos, alpha, beta, ply);
 
@@ -106,10 +127,17 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     if (ply > 0 && isDraw(pos, ply)) return 0;
     if (ply >= MaxPly) return evaluate(pos);  // out of reach until extensions: the depth limit is MaxPly - 1
 
+    const auto hit = probe(pos, ply);
+    if (hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
+    const bool inCheck = pos.inCheck();
+    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
+    const int oldAlpha = alpha;
+
     MoveList moves;
     generate(pos, Gen::All, moves);
     int scores[256];
-    scoreMoves(pos, moves, ply == 0 ? rootBest : Move{}, scores);
+    const Move first = ply == 0 && rootBest != Move{} ? rootBest : hit ? hit->move : Move{};
+    scoreMoves(pos, moves, first, scores);
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
@@ -117,9 +145,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (!next.play(m)) continue;
         const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
         if (stopped) return 0;
-        // "<" would change nothing in the next two tests. A score equal to `best` never beats `alpha`. One equal to
-        // `alpha` leaves it as it was. The parent may then copy this line, but it ends at `beta`, so its own line is
-        // not used.
+        // "<" would change nothing in the first of the next two tests, as a score equal to `best` never beats `alpha`.
+        // In the second it would record a move that is no better than what we had, and Table would keep it.
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;
@@ -127,7 +154,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         recordMove(m, ply);
         if (alpha >= beta) break;
     }
-    if (best == -Infinite) return pos.inCheck() ? -Mate + ply : 0;  // no legal move
+    if (best == -Infinite) best = inCheck ? -Mate + ply : 0;  // no legal move
+    store(pos, depth, oldAlpha, beta, ply, best, eval);
     return best;
 }
 
@@ -137,27 +165,35 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
     if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);  // tested in task 4.2: no line gets this long without Table
+    // No test gets here before row 2 of stage 4: Table can only shorten the work where the window is one point wide.
+    if (ply >= MaxPly) return evaluate(pos);
 
+    const auto hit = probe(pos, ply);
+    if (hit && settles(*hit, pos, 0, alpha, beta)) return hit->score;
     const bool inCheck = pos.inCheck();
+    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
+    const int oldAlpha = alpha;
     int best = -Infinite;
     if (!inCheck) {
-        best = evaluate(pos);  // the side to move can usually do at least this well with a quiet move
-        if (best >= beta) return best;
+        best = eval;  // the side to move can usually do at least this well with a quiet move
+        if (best >= beta) {
+            store(pos, 0, oldAlpha, beta, ply, best, eval);
+            return best;
+        }
         alpha = std::max(alpha, best);
     }
 
     MoveList moves;
     generate(pos, inCheck ? Gen::All : Gen::Noisy, moves);
     int scores[256];
-    scoreMoves(pos, moves, Move{}, scores);
+    scoreMoves(pos, moves, hit ? hit->move : Move{}, scores);
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
         const int score = -quiesce(next, -beta, -alpha, ply + 1);
         if (stopped) return 0;
-        // "<" would change nothing in the next two tests, as in search().
+        // About "<" in the next two tests, see search().
         if (score <= best) continue;
         best = score;
         if (score <= alpha) continue;
@@ -165,7 +201,8 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
         recordMove(m, ply);
         if (alpha >= beta) break;
     }
-    if (best == -Infinite) return -Mate + ply;  // in check with no legal move
+    if (best == -Infinite) best = -Mate + ply;  // in check with no legal move
+    store(pos, 0, oldAlpha, beta, ply, best, eval);
     return best;
 }
 

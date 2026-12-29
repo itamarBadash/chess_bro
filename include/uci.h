@@ -32,9 +32,11 @@ Limits parseLimits(const std::vector<std::string>& words, std::vector<std::strin
 // The line that reports a finished depth.
 std::string infoLine(const SearchInfo& info);
 
+constexpr int DefaultHash = 16;  // MB
+
 class Uci {
 public:
-    explicit Uci(Output& output) : out(output) {}
+    Uci(Table& sharedTable, Output& output) : table(sharedTable), out(output) {}
     ~Uci() { endSearch(); }  // only to be safe: run() and runOnce() never leave a search running
     void run(std::istream& in);             // until quit or end of input
     int runOnce(std::string_view command);  // for command-line use; returns the exit code
@@ -46,6 +48,7 @@ private:
     bool execute(const Words& words);
     bool setPosition(const Words& words);
     bool setOption(const Words& words);
+    bool setHash(const std::string& value);
     bool showPerft(const Words& words);
     bool runBench(const Words& words);
     void show();
@@ -54,10 +57,11 @@ private:
     void endSearch();    // stops it, and waits until it has printed its answer
     bool complain(const std::string& problem);  // prints an "info string" and returns false
 
+    Table& table;
     Output& out;
     Position pos = Position::start();
     std::vector<std::uint64_t> earlierKeys;  // fingerprints of the game's earlier positions, without `pos`
-    std::unique_ptr<Searcher> searcher = std::make_unique<Searcher>();  // large, so on the heap
+    std::unique_ptr<Searcher> searcher = std::make_unique<Searcher>(table);  // large, so on the heap
     std::atomic<bool> stop = false;
     std::thread thread;  // runs the search. Only the thread that reads the commands starts, stops or joins it.
 };

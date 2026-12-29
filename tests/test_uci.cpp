@@ -5,9 +5,12 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <streambuf>
@@ -40,7 +43,8 @@ static std::string replies(const std::string& input) {
     std::istringstream in(input);
     std::ostringstream os;
     Output out(os);
-    Uci(out).run(in);
+    Table table(1);
+    Uci(table, out).run(in);
     return os.str();
 }
 
@@ -49,7 +53,9 @@ TEST_CASE("uci and isready replies") {
 
     const std::string text = replies("uci\n");
     CAPTURE(text);
-    const std::string name = "id name chess_bro ", rest = "\nid author itaba\nuciok\n";
+    const std::string name = "id name chess_bro ", rest = "\nid author itaba\n"
+                                                          "option name Hash type spin default 16 min 1 max 32768\n"
+                                                          "uciok\n";
     REQUIRE(text.starts_with(name));
     REQUIRE(text.ends_with(rest));
     const std::string version = text.substr(name.size(), text.size() - name.size() - rest.size());
@@ -173,6 +179,55 @@ TEST_CASE("setoption with an unknown name") {
     }
 }
 
+TEST_CASE("setoption Hash takes a whole number from 1 to 32768") {
+    for (const char* good : {"setoption name Hash value 1", "setoption name hASH value 2"}) {
+        CAPTURE(good);
+        CHECK(replies(good) == "");
+    }
+    for (const char* bad : {"", " value", " value 0", " value -1", " value 32769", " value 4294967297",
+                            " value 99999999999999999999", " value x", " value 1x", " value 1.5", " value 1 2"}) {
+        CAPTURE(bad);
+        CHECK(replies(std::string("setoption name Hash") + bad) ==
+              "info string Hash must be a whole number from 1 to 32768\n");
+    }
+}
+
+TEST_CASE("ucinewgame and setoption Hash empty the table, a wrong value does not") {
+    std::ostringstream os;
+    Output out(os);
+    Table table(1);
+    Uci uci(table, out);
+    for (const std::string command : {"ucinewgame", "setoption name Hash value 2"}) {
+        CAPTURE(command);
+        CHECK(uci.runOnce("go depth 4 movetime 5000") == 0);
+        CHECK(table.hashFull() > 0);
+        CHECK(uci.runOnce("setoption name Hash value 0") == 1);
+        CHECK(table.hashFull() > 0);
+        CHECK(uci.runOnce(command) == 0);
+        CHECK(table.hashFull() == 0);
+    }
+}
+
+#if !__has_feature(thread_sanitizer)
+extern std::atomic<std::size_t> memoryLimit, memoryUsed;  // see test_table.cpp
+
+TEST_CASE("setoption Hash sets the size, and says so if there is not enough memory") {
+    constexpr std::size_t MB = 1024 * 1024;
+    std::ostringstream os;
+    Output out(os);
+    Table table(1);
+    Uci uci(table, out);
+    CHECK(uci.runOnce("setoption name Hash value 3") == 0);
+    CHECK(memoryUsed == 3 * MB);
+    CHECK(os.str() == "");
+    memoryLimit = 20 * MB;
+    CHECK(uci.runOnce("setoption name Hash value 32768") == 1);
+    memoryLimit = std::numeric_limits<std::size_t>::max();
+    CHECK(memoryUsed == 16 * MB);
+    CHECK(os.str() == "info string not enough memory for Hash 32768, using 16 MB\n");
+}
+#endif
+
 TEST_CASE("perft shows each first move with its count, then total, time and speed") {
     const std::string text = replies("perft 3\n");
     CAPTURE(text);
@@ -221,7 +276,8 @@ TEST_CASE("perft takes a depth from 1 to 12") {
 static std::string repliesInTurn(const std::vector<std::string>& commands) {
     std::ostringstream os;
     Output out(os);
-    Uci uci(out);
+    Table table(1);
+    Uci uci(table, out);
     // The extra time limit is only reached if the other limits are broken. The test then fails instead of hanging.
     for (const std::string& command : commands)
         CHECK(uci.runOnce(command.starts_with("go ") ? command + " movetime 5000" : command) == 0);
@@ -246,15 +302,17 @@ TEST_CASE("go depth 3 prints a line for each depth and exactly one bestmove") {
 }
 
 static std::string infoWith(int score, std::uint64_t nodes = 5000, std::int64_t timeMs = 20) {
-    return infoLine({7, 12, score, nodes, timeMs, 0, {makeMove(12, 28), makeMove(52, 60, Promotion, Queen)}});
+    return infoLine({7, 12, score, nodes, timeMs, 123, {makeMove(12, 28), makeMove(52, 60, Promotion, Queen)}});
 }
 
 TEST_CASE("info line") {
-    CHECK(infoWith(-35) == "info depth 7 seldepth 12 score cp -35 nodes 5000 nps 250000 time 20 pv e2e4 e7e8q");
+    CHECK(infoWith(-35) ==
+          "info depth 7 seldepth 12 score cp -35 nodes 5000 nps 250000 hashfull 123 time 20 pv e2e4 e7e8q");
     // Under a millisecond counts as one.
-    CHECK(infoWith(0, 3, 0) == "info depth 7 seldepth 12 score cp 0 nodes 3 nps 3000 time 0 pv e2e4 e7e8q");
+    CHECK(infoWith(0, 3, 0) ==
+          "info depth 7 seldepth 12 score cp 0 nodes 3 nps 3000 hashfull 123 time 0 pv e2e4 e7e8q");
     // 500 years at 1000 positions per millisecond
-    CHECK(infoWith(0, 16000000000000000, 16000000000000).find(" nps 1000000 time 16000000000000 ") !=
+    CHECK(infoWith(0, 16000000000000000, 16000000000000).find(" nps 1000000 hashfull 123 time 16000000000000 ") !=
           std::string::npos);
 }
 
@@ -410,7 +468,8 @@ TEST_CASE("go searches the current position, and knows the earlier ones of the g
     // Rejected commands change nothing.
     std::ostringstream os;
     Output out(os);
-    Uci uci(out);
+    Table table(1);
+    Uci uci(table, out);
     CHECK(uci.runOnce(game) == 0);
     CHECK(uci.runOnce("position startpos moves e2e4 e2e5") == 1);
     CHECK(uci.runOnce("position fen 8/8 moves e2e4") == 1);
@@ -477,7 +536,8 @@ TEST_CASE("the time that go waits for an earlier search counts") {
     std::ostream stream(&buffer);
     Output out(stream);
     std::istringstream in("go infinite\ngo depth 1\n");
-    Uci(out).run(in);
+    Table table(1);
+    Uci(table, out).run(in);
 
     const std::string text = buffer.str(), second = text.substr(text.find("bestmove "));
     CAPTURE(text);
@@ -489,7 +549,8 @@ TEST_CASE("the time that go waits for an earlier search counts") {
 TEST_CASE("run ends the search before it returns") {
     std::ostringstream os;
     Output out(os);
-    Uci uci(out);
+    Table table(1);
+    Uci uci(table, out);
     for (const char* input : {"go infinite", "go infinite\nquit\n"}) {
         os.str("");
         std::istringstream in(input);
@@ -501,7 +562,8 @@ TEST_CASE("run ends the search before it returns") {
 TEST_CASE("runOnce runs one command and returns the exit code") {
     std::ostringstream os;
     Output out(os);
-    Uci uci(out);
+    Table table(1);
+    Uci uci(table, out);
     CHECK(uci.runOnce("perft 1 4k3/8/8/8/8/8/4P3/4K3 w - - 0 1") == 0);
     CHECK(os.str().find("\nTotal: 6\n") != std::string::npos);
     for (const char* good : {"uci", "isready", "ucinewgame", "position startpos moves e2e4", "d", "quit", ""}) {
@@ -584,7 +646,8 @@ private:
         std::istream in(&toEngine);
         std::ostream os(&fromEngine);
         Output out(os);
-        Uci(out).run(in);
+        Table table(1);
+        Uci(table, out).run(in);
         fromEngine.close();
     }};
 };
@@ -664,7 +727,8 @@ TEST_CASE("quit, or the end of the input, during a search") {
 TEST_CASE("ucinewgame, setoption and perft end a search first") {
     Session session;
     for (int i = 0; i < Repeats; ++i)
-        for (const char* command : {"ucinewgame", "setoption name Nonsense value 3", "perft 1"}) {
+        for (const char* command :
+             {"ucinewgame", "setoption name Nonsense value 3", "setoption name Hash value 1", "perft 1"}) {
             CAPTURE(command);
             session.send("go infinite");
             session.send(command);
