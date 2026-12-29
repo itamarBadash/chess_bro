@@ -55,6 +55,7 @@ There is no fixed strength target. Success is steady, measured improvement.
 5. **Explanations.** The user knows C++ but not Rust, and prefers plain language. Walk them through any Rust, such as the training config.
 6. **During implementation:** write the failing test first, and build one stage at a time.
 7. **Who implements:** two dev agents build, and a separate QA agent checks their work. Nothing reaches `main` until QA passes it, except documents. QA works within a fixed budget, set by the risk of the change. A read-only supervisor can remove work or stop and ask the user, but never add any. Section 5 of `docs/IMPLEMENTATION_PLAN.md` says how.
+8. **At most 10 of the 20 cores.** This is the total for everything that runs at once: matches, builds, tests, mutation runs, data generation and tuning. The user works on this PC, and 18 games at once made it unusable. Before any long run, tell the user how many cores it takes and for how long, and wait for a yes.
 
 ## 3. How the engine works, in brief
 
@@ -333,7 +334,7 @@ A fixed set of positions at a fixed depth, with a freshly cleared Table. It prin
 ### Matches
 
 - Every change meant to add strength must win a match with a statistical stopping rule (SPRT). Simplifications must pass a "not worse" match.
-- **Starting settings:** 8 seconds plus 0.08 per move, one thread per engine, at most 18 games at once so two cores stay free. SPRT with 5% error rates, testing 0 against 5 Elo for gains and -5 against 0 for simplifications.
+- **Starting settings:** 8 seconds plus 0.08 per move, one thread per engine, at most 10 games at once so that the PC stays usable. SPRT with 5% error rates, testing 0 against 5 Elo for gains and -5 against 0 for simplifications.
 - Self-play exaggerates gains. At the end of each stage, also play an outside engine at a fixed strength.
 - Run with the laptop plugged in and otherwise idle.
 

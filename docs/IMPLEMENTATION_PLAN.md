@@ -113,7 +113,7 @@ Everything else is done by the building session.
 | Start of 1.9 | Hear the perft speed. Decide what to do **only if** it is below the target |
 | 2.12 | Install a Windows chess app that accepts UCI engines, such as Cute Chess or BanksiaGUI, and play one full game |
 | Before 3.2 | `sudo apt install stockfish` in WSL (version 17, already in Ubuntu's list) |
-| Every match and every long run | Plug in, turn off Windows sleep, leave the laptop alone. Closing WSL or sleeping ends the run |
+| Every match and every long run | Hear how many cores it takes and for how long, and say yes. Then plug in, turn off Windows sleep, leave the laptop alone. Closing WSL or sleeping ends the run |
 | 5.1 | Install Rust and CUDA (exact commands in the task) |
 | 5.3 | Look over 100 lines of training data with the session |
 | 5.6 | Go through the training program line by line with the session |
@@ -124,22 +124,22 @@ Everything else is done by the building session.
 
 ## 4. What keeps the laptop busy
 
-Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, or **2,800 games an hour** with 18 at once. 23% of them were drawn, so the opening book stays. The match times below follow from that. The number of games a match needs, and the other rows, are still estimates.
+Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, or **2,800 games an hour** with 18 at once. 23% of them were drawn, so the opening book stays. Since then the limit is 10 cores in total (DESIGN.md section 2), so matches play 10 games at once. That should give about **1,550 games an hour**, and the match times below follow from it. Replace it with the measured number after the first match at 10. The number of games a match needs, and the other rows, are still estimates.
 
 | Run | Rough time |
 |---|---|
-| Match, change is worth about +20 Elo | 1 hour |
-| Match, about +10 Elo | 2 hours |
-| Match, about +5 or 0 Elo | 6 hours |
-| Match, about +2.5 Elo (the hardest to tell apart) | 10 hours |
-| Match that reaches the 40,000 game limit | 14 hours |
-| `--fixed 2000` | 45 minutes |
-| `--anchor` with 400 games | 10 minutes |
-| **All of stage 4** (18 rows with a match each) | 2 to 5 days of running, best spread over nights |
-| Data: round 1, 2, 3 and later | 5, 10 and 17 hours |
+| Match, change is worth about +20 Elo | 2 hours |
+| Match, about +10 Elo | 4 hours |
+| Match, about +5 or 0 Elo | 11 hours |
+| Match, about +2.5 Elo (the hardest to tell apart) | 18 hours |
+| Match that reaches the 40,000 game limit | 26 hours |
+| `--fixed 2000` | 80 minutes |
+| `--anchor` with 400 games | 15 minutes |
+| **All of stage 4** (18 rows with a match each) | 4 to 9 days of running, best spread over nights |
+| Data: round 1, 2, 3 and later | 9, 18 and 30 hours |
 | One training run | Unknown. Read it from the first superbatch, times 40 |
-| Two-thread and four-thread matches | Same number of games, 2 and 4.5 times slower per game |
-| One tuning group | 8 hours |
+| Two-thread and four-thread matches | Same number of games, 2 and 5 times slower per game |
+| One tuning group | 13 hours |
 
 Mutation run times are also unknown until task 1.3. Write the measured time here if a part takes more than 10 minutes.
 
@@ -191,10 +191,12 @@ A lock file makes this automatic. Everyone uses it for anything heavier than rea
 
 | Job | Command starts with |
 |---|---|
-| Builds, tests, sanitizers, mutation runs, data generation, training | `flock -n -s /tmp/chess_bro.lock` |
+| Builds, tests, sanitizers, mutation runs, data generation, training | `flock -n -s /tmp/chess_bro.lock taskset -c 0-9` |
 | Matches, games against itself, speed measurements | `flock -x /tmp/chess_bro.lock` |
 
 The first kind can share the machine. The second waits until it is alone, and then keeps everyone else out. If a shared command is refused, a match is running: carry on reading and writing, and try later. Only the lead runs the second kind, one job at a time.
+
+**At most 10 cores in total.** `taskset -c 0-9` keeps a job, and all it starts, on the same 10 cores. So two devs and QA together still use no more than 10, and the scripts in `tools/` do it by themselves. `tools/match.sh` plays 10 games at once. Before any long run, the lead tells the user how many cores it takes and for how long, and waits for a yes.
 
 ### From task to `main`
 
@@ -545,7 +547,7 @@ The script's first real use, because the engine spends its clock too fast.
 - **Files:** `timebudget.cpp`, `tests/test_timebudget.cpp`, LLD 8 in the same commit
 - **Tests first:** LLD 8, tests 1-5, with the hand-worked numbers of test 1 changed first
 - **Also log**, in the row's note: median clock left after 20 and 40 engine moves for both versions, worked out from the move times in the PGN.
-- **Laptop:** 1 to 10 hours per match, like any small change (section 4)
+- **Laptop:** 10 cores, 2 to 18 hours per match, like any small change (section 4)
 - **Needs:** 3.3
 - **Done when:** both matches are logged, and each change that passed is merged. The bench total is unchanged, because bench has no clock. If neither passes, keep the current formula and say so in the stage report.
 - **Commit:** `Spread the clock over more moves` and `Lower the hard time limit`, on branches `try/clock-divisor` and `try/clock-hard`
@@ -556,7 +558,7 @@ Row 18 in stage 4 and the time group in 6.4 still come on top of the result.
 
 - **Who:** The lead
 - **Does:** the first match against Stockfish: `tools/match.sh --fixed 400 --anchor 1320 main`. Raise the level and repeat if we score above 75%. DESIGN.md asks for this at the end of every stage. Stages 1 and 2 come before the script exists, so this is the first. Write the stage report (section 5), and have QA check it. Compare the numbers in "How much QA checks" with stage 3's, to see whether the limits and the supervisor helped.
-- **Laptop:** 10 minutes per level
+- **Laptop:** 10 cores, 15 minutes per level
 - **Needs:** 3.4
 - **Done when:** the Stockfish result is logged, and the report has the comparison.
 - **Commit:** `Finish stage 3`
@@ -635,7 +637,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 
 The "condition function" is the small inline function in `shortcuts.h` that says whether a shortcut applies. These tests check that it is wired up correctly. Whether the numbers are good is a question for the match, so `shortcuts.h` gets no mutation run.
 
-**Laptop:** a match per row, 1 to 15 hours each. Overnight is ideal.
+**Laptop:** a match per row, 10 cores, 2 to 26 hours each. Overnight is ideal.
 
 **Backup points:** after 4.2, 4.6b, 4.11 and 4.16 are logged, the lead asks the user to approve a push of `main`. If the user says no, carry on without pushing.
 
@@ -723,7 +725,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Who:** The lead runs it. No dev is needed.
 - **Does:** LLD 15, steps 1 to 6 for round 1.
 - **User:** walks through `main.rs` with the session first.
-- **Laptop:** about 5 hours for data, then the training run
+- **Laptop:** about 9 hours for data on 10 cores, then the training run
 - **Needs:** 5.3, 5.5
 - **Done when:** `prepare.sh` reports no errors, the training loss falls and levels off, and the last checkpoint exists.
 - **Commit:** none. Data and checkpoints stay out of Git.
@@ -753,7 +755,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Who:** The lead runs the long jobs. Dev B makes the branch for each net.
 Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" table:
 
-1. `tools/datagen.sh N POSITIONS`, then `tools/prepare.sh N`. **10 to 17 hours.**
+1. `tools/datagen.sh N POSITIONS`, then `tools/prepare.sh N`. **18 to 30 hours.**
 2. Train on the files the table names.
 3. On branch `try/net-N`, replace `nets/net.bin` and `nets/reference.txt`. LLD 14 tests 5 and 7 must pass.
 4. Match recipe. After a pass, delete the text files of that round.
@@ -787,7 +789,7 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 
 - **Who:** The lead.
 - **Does:** `tools/match.sh --threads 2:1 try/smp try/smp`, then the same with `--threads 4:1`.
-- **Laptop:** 1 to 3 hours each if the gain is large, as expected
+- **Laptop:** 10 cores, 2 to 6 hours each if the gain is large, as expected
 - **Needs:** 6.1
 - **Done when:** both pass and the branch is merged.
 - **Commit:** `Log match: threads passed`
@@ -808,7 +810,7 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 Set up weather-factory outside the repo, at the commit in LLD 17. Then, for each group:
 
 1. Choose up to 12 related numbers. Suggested groups: pruning margins (rules 8, 12, 13); reductions and null move (9, 10, 11, 14); history and singular (4, 16, 17); time (18 and LLD 8).
-2. Run about 20,000 games. **About 8 hours.**
+2. Run about 20,000 games, 10 at once. **About 13 hours.**
 3. Put the new values in one commit and use the match recipe.
 
 The numbers in LLD 8 live in `timebudget.cpp`, so the tuner cannot reach them until they join the list. Do that only if this group is reached.

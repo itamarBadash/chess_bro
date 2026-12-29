@@ -608,7 +608,7 @@ tools/match.sh [options] NEW [OLD]
 | `--fixed N` | Play exactly N games, without SPRT | off |
 | `--anchor ELO` | Play Stockfish at that strength instead of `OLD`. Needs `--fixed` | off |
 | `--tc T` | Time control | `8+0.08` **(P)** |
-| `--threads A[:B]` | Threads for `NEW` and `OLD`. With one number, both use it. Games at once become 18 divided by the larger | 1 |
+| `--threads A[:B]` | Threads for `NEW` and `OLD`. With one number, both use it. Games at once become 10 divided by the larger, rounded down | 1 |
 | `--note "..."` | What is being tested, for the log | commit subject |
 
 What it does:
@@ -620,7 +620,7 @@ What it does:
 
 ```
 fastchess -engine cmd=... name=new-<hash> -engine cmd=... name=old-<hash>
-  -each tc=8+0.08 -rounds 20000 -repeat -concurrency 18
+  -each tc=8+0.08 -rounds 20000 -repeat -concurrency 10
   -openings file=8moves_v3.pgn format=pgn order=random
   -sprt elo0=0 elo1=5 alpha=0.05 beta=0.05 model=logistic
   -resign movecount=3 score=600 twosided=true
@@ -924,7 +924,7 @@ Round `N` lives in `data/rN/`. Bullet is pinned to commit `ba82af5be80205abb930a
 |---|---|
 | Set up, once | CUDA toolkit 12.8 or newer from NVIDIA's WSL-Ubuntu packages, with `CUDA_PATH` set to its folder. Ubuntu's own package is 12.4, which is too old for the RTX 5060 |
 | Set up, once | `cargo install --git https://github.com/jw1912/bullet --rev <commit> bullet-utils` |
-| 1. Generate | `tools/datagen.sh N POSITIONS`: 18 processes with seeds `1000 * N + 0..17`, writing `data/rN/00.txt` to `17.txt` |
+| 1. Generate | `tools/datagen.sh N POSITIONS`: 10 processes with seeds `1000 * N + 0..9`, writing `data/rN/00.txt` to `09.txt` |
 | 2. Convert each file | `bullet-utils convert --from text --input 00.txt --output 00.data` |
 | 3. Join | `cat data/rN/??.data > data/rN/all.data` |
 | 4. Shuffle | `bullet-utils shuffle --input all.data --output shuffled.data --mem-used-mb 8192` |
@@ -962,7 +962,7 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 | 2 | Net 1 | 60 million | Rounds 1 and 2 |
 | 3 and later | Latest net | 100 million | The last two rounds |
 
-- **Time (P):** at 1 million positions searched per second per core, about 6 million kept positions an hour, so 5 hours for round 1. Measure with a 10-minute run first.
+- **Time (P):** at 1 million positions searched per second per core, about 3.3 million kept positions an hour with 10 processes, so 9 hours for round 1. Measure with a 10-minute run first.
 - **Disk:** about 75 bytes a line, so 100 million is about 7.5 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
 - **If a net loses:** first check test 7 in section 14 and the data by eye. Then try a result weight of 0.4, then twice the data. If round 1 still fails after these, use public Leela data, as DESIGN.md says.
 - **Stop** after two rounds in a row fail to gain.
@@ -1014,7 +1014,7 @@ class ParallelSearch {                       // replaces the single Searcher in 
 
 - Numbers in `shortcuts.h` are listed once in a macro: `X(name, value, min, max, step)`. Normal builds turn each into a compile-time constant. The `tune` build turns them into variables with a UCI option each, changed only while no search is running.
 - The tuner is **weather-factory** at commit `19b4805`, used outside the repo with fastchess. It changes many numbers slightly at once, plays games, and moves them in the direction that wins (SPSA).
-- Tune in groups of at most 12 related numbers, for about 20,000 games at `8+0.08` **(P)**. The outcome is one commit, which must pass a normal match.
+- Tune in groups of at most 12 related numbers, for about 20,000 games at `8+0.08`, 10 at once **(P)**. The outcome is one commit, which must pass a normal match.
 
 ### Lichess bot (optional)
 

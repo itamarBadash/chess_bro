@@ -8,7 +8,7 @@ die() { echo "match.sh: $*" >&2; exit 2; }
 usage="usage: tools/match.sh [--simplify | --fixed N] [--anchor ELO] [--tc T] [--threads A[:B]] [--note TEXT] NEW [OLD]"
 
 max_games=40000
-max_threads=18
+max_threads=10  # all jobs together use at most 10 of the 20 cores (DESIGN.md section 2)
 elo0=0 elo1=5 simplify='' fixed='' anchor='' tc='' threads='' note='' names=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -77,7 +77,7 @@ build() {
   fi
   mkdir -p "$dir"
   git worktree add --quiet --detach "$tree" "$1" || die "could not check out $1"
-  (cd "$tree" && cmake --preset release && cmake --build build/release --target chess_bro) || die "commit $1 does not build"
+  (cd "$tree" && cmake --preset release && taskset -c 0-9 cmake --build build/release --target chess_bro) || die "commit $1 does not build"
   mv "$tree/build/release/chess_bro" "$dir/chess_bro"
   git worktree remove --force "$tree"
 }

@@ -7,6 +7,7 @@ die() { echo "mutate.sh: $*" >&2; exit 2; }
 
 [[ $# -eq 1 && $1 =~ ^[a-z]+$ ]] || die "usage: tools/mutate.sh PART, for example: tools/mutate.sh attacks"
 part=$1
+taskset -cp 0-9 $$ > /dev/null  # at most 10 cores, shared with every other job (DESIGN.md section 2)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 [[ -e include/$part.h || -e src/$part.cpp ]] || die "unknown part '$part': no include/$part.h or src/$part.cpp"
