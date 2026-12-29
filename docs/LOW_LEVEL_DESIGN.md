@@ -806,7 +806,7 @@ All moves are generated and scored together. Generating them in steps is faster,
 
 **History.** `int16_t history[2][64][64]`, by colour, from and to. When a quiet move causes a cutoff, it gains `b = min(1600, 150 * depth)` and quiet moves tried before it lose `b`, using `h += b - h * |b| / 16384`. Values therefore stay within ±16384. It is halved at the start of each search.
 
-**Exchange evaluation.** `bool seeAtLeast(const Position&, Move, int threshold)`. Each side in turn captures with its least valuable attacker, uncovering sliders behind it, and may stop when continuing would lose. A king cannot capture onto an attacked square. Pins are ignored. Values are those in section 9. This is exact logic, so it lives in `moveorder.cpp` and is fully tested.
+**Exchange evaluation.** `bool seeAtLeast(const Position&, Move, int threshold)`. Each side in turn captures with its least valuable attacker, uncovering sliders behind it, and may stop when continuing would lose. A king cannot capture onto an attacked square. Pins are ignored. Values are those in section 9. The gain for a promotion counts only for the move itself: a pawn that recaptures on the last rank later in the exchange still counts as a pawn. Between a knight and a bishop, the knight captures first. This is exact logic, so it lives in `moveorder.cpp` and is fully tested.
 
 **Late move reduction.** For quiet moves from the fourth legal move on, at `depth >= 3`:
 
