@@ -151,8 +151,8 @@ Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, 
 | One training run | Unknown. Read it from the first superbatch, times 40 |
 | Two-thread and four-thread matches | Same number of games, 2 and 5 times slower per game |
 | One tuning group | 13 hours |
-| Collecting mistakes (4.0), once, on 2 cores | At most 2 hours |
-| Counting mistakes (4.0), per build, on 2 cores | 1 to 2 minutes |
+| Collecting mistakes (4.0), once, on 2 cores | About 1.5 hours, measured |
+| Counting mistakes (4.0), per build, on 2 cores | About 1 minute, measured |
 
 Mutation run times are also unknown until task 1.3. Write the measured time here if a part takes more than 10 minutes.
 
@@ -595,7 +595,7 @@ Every row of the LLD 13 table is one task, **in that order**, using the match re
 - **Some rows are foundations.** Rows 1 (Table), 2 (zero-window), 4 (history) and 5 (exchange evaluation) are used by later rows. If one of them does not pass, it is almost certainly a bug. Look for it, then **stop and ask the user**. Do not go on without it. Any other failed row is simply left out, and later formulas that mention it drop that term.
 - **Row 1 gains less than you may expect.** A Table hit can end a node only when the window is zero wide, and that hardly ever happens before row 2. Until then, Table mainly helps by suggesting the first move.
 
-### [ ] 4.0 Mistake collection
+### [x] 4.0 Mistake collection
 
 A small set of positions where our engine went clearly wrong, so that we can see whether each row fixes any of them. **For information only.** Matches still decide what is merged. Otherwise we would tune the engine for this test.
 
@@ -614,6 +614,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Laptop:** 2 cores for at most 2 hours, once. This is an estimate, not a measurement. Before the run, tell the user the cores and the time, and wait for a yes.
 - **Needs:** stage 3
 - **Done when:** the file is there, someone has looked over 20 of its positions, and the count for `main` is written here.
+- **Result, 2026-12-29:** 300 positions kept of 3,275 checked, in about an hour and a half. 20 of them were looked over. The count for `main` (3f05a69) is **265 of 300 wrong**.
 - **Commit:** `Add mistake collection`, on `main`, no match
 
 ### [x] 4.1 Table on its own
