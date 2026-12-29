@@ -1,10 +1,12 @@
 #include "moveorder.h"
 
+#include "attacks.h"
 #include "random_games.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <climits>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -107,6 +109,157 @@ TEST_CASE("the move to try first comes first, if it is in the list") {
     }
     CHECK(toText(pickAll(pos, moves, Move{})) == usual);
     CHECK(toText(pickAll(pos, moves, makeMove(8, 16))) == usual);  // a2a3: there is nothing on a2
+}
+
+static Move findMove(const Position& pos, std::string_view text) {
+    MoveList moves;
+    generateLegal(pos, moves);
+    for (int i = 0; i < moves.size; ++i)
+        if (toText(moves.moves[i]) == text) return moves.moves[i];
+    FAIL("no legal move ", text, " in ", pos.toFen());
+    return {};
+}
+
+TEST_CASE("exchange evaluation: cases worked out by hand") {
+    struct Case {
+        std::string_view fen, move;
+        int value;
+        std::string_view why;
+    };
+    constexpr Case Cases[] = {
+        // Nothing takes back
+        {"7k/8/8/3p4/8/8/8/K2R4 w - - 0 1", "d1d5", 100, "a free pawn"},
+        {"7k/8/8/8/8/8/8/K2R4 w - - 0 1", "d1d5", 0, "a quiet move to a safe square"},
+        {"4k3/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1", 0, "castling"},
+        // One side takes back
+        {"7k/8/4p3/3p4/8/8/8/K2R4 w - - 0 1", "d1d5", -400, "a rook for a pawn"},
+        {"7k/8/4p3/3n4/8/4N3/8/K7 w - - 0 1", "e3d5", 0, "a knight for a knight"},
+        {"7k/8/4p3/3n4/8/8/6B1/K7 w - - 0 1", "g2d5", 0, "a bishop for a knight"},
+        {"7k/8/4p3/3r4/8/4N3/8/K7 w - - 0 1", "e3d5", 200, "a knight for a rook"},
+        {"7k/8/4p3/3q4/8/8/8/K2R4 w - - 0 1", "d1d5", 400, "a rook for a queen"},
+        // Quiet moves to an attacked square
+        {"7k/8/4p3/8/8/8/8/K2R4 w - - 0 1", "d1d5", -500, "gives away a rook"},
+        {"7k/8/4p3/8/8/8/8/K2Q4 w - - 0 1", "d1d5", -900, "gives away a queen"},
+        {"7k/8/4p3/8/3P4/8/8/K7 w - - 0 1", "d4d5", -100, "gives away a pawn"},
+        {"7k/8/4p3/8/2P5/4N3/8/K7 w - - 0 1", "e3d5", -200, "a knight for a pawn"},
+        {"7k/3r4/8/8/2P5/8/8/K2R4 w - - 0 1", "d1d5", 0, "a covered rook: taking it would lose a rook too"},
+        {"7k/3q4/8/8/2P5/8/8/K2R4 w - - 0 1", "d1d5", 0, "a covered rook: the queen does not take it"},
+        // Several captures
+        {"3r3k/8/8/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", 100, "the rook behind covers the first"},
+        {"3r3k/3r4/8/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", -400, "both sides have a rook behind a rook"},
+        {"3q3k/3r4/8/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", -400, "the queen takes last, and nothing takes it"},
+        {"3r3k/3q4/8/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", 0, "the queen has to take first, and is lost for a rook"},
+        {"7k/6b1/8/4p3/8/2B5/1Q6/K7 w - - 0 1", "c3e5", 100, "the queen behind the bishop"},
+        {"7k/8/3p4/4p3/3P4/8/1B6/K7 w - - 0 1", "d4e5", 100, "the bishop appears when the pawn leaves"},
+        {"3r2k1/8/8/3p4/8/5B2/8/K2R3B w - - 0 1", "d1d5", 100, "the bishop covers the rook"},
+        {"4k3/8/2n5/4p3/8/3N4/8/K3R3 w - - 0 1", "d3e5", 100, "a knight and a rook against a knight"},
+        {"4k3/8/2np4/4p3/8/3N4/8/K3R3 w - - 0 1", "d3e5", -200, "white stops, as its rook would be lost"},
+        // Least valuable first: black must take with the pawn, not with the queen
+        {"3q3k/8/4p3/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", -400, "the pawn takes, and the queen covers it"},
+        // Kings
+        {"8/8/3k4/4p3/8/8/8/K3R3 w - - 0 1", "e1e5", -400, "the king takes back"},
+        {"8/8/3k4/4p3/8/8/4R3/K3R3 w - - 0 1", "e2e5", 100, "the king cannot take a covered rook"},
+        {"8/8/3k4/4p3/8/8/1B6/K3R3 w - - 0 1", "e1e5", 100, "the king cannot take a rook covered by a bishop"},
+        {"3r3k/8/8/3p4/4K3/8/8/3R4 w - - 0 1", "d1d5", 100, "our king covers: a rook for a rook"},
+        {"3r3k/3r4/8/3p4/4K3/8/8/3R4 w - - 0 1", "d1d5", -400, "our king cannot take back the second time"},
+        {"7k/8/8/3p4/4K3/8/8/8 w - - 0 1", "e4d5", 100, "the king itself captures"},
+        // En passant
+        {"7k/8/8/3pP3/8/8/8/K7 w - d6 0 2", "e5d6", 100, "nothing takes back"},
+        {"7k/2p5/8/3pP3/8/8/8/K7 w - d6 0 2", "e5d6", 0, "a pawn takes back"},
+        {"3r3k/8/8/3pP3/8/8/8/K2R4 w - d6 0 2", "e5d6", 100, "the rook sees through both squares left empty"},
+        // Promotion by the move itself
+        {"7k/1P6/8/8/8/8/8/K7 w - - 0 1", "b7b8q", 800, "a free queen"},
+        {"7k/1P6/8/8/8/8/8/K7 w - - 0 1", "b7b8n", 200, "a free knight"},
+        {"r6k/1P6/8/8/8/8/8/7K w - - 0 1", "b7b8q", -100, "the new queen is taken: only the pawn is lost"},
+        {"r6k/1P6/8/8/8/8/8/7K w - - 0 1", "b7b8r", -100, "the new rook is taken: only the pawn is lost"},
+        {"r6k/1P6/8/8/8/8/8/7K w - - 0 1", "b7a8q", 1300, "takes a rook as well"},
+        {"r2r3k/1P6/8/8/8/8/8/7K w - - 0 1", "b7a8q", 400, "takes a rook, and the queen is taken"},
+        {"r6k/1P6/8/8/8/8/8/1R5K w - - 0 1", "b7b8q", 400, "the rook behind the pawn takes back"},
+        // A pawn that takes back on the last rank stays a pawn. As a queen, it would make this worth 300.
+        {"1n2r2k/2P5/8/8/8/8/8/KQ6 w - - 0 1", "b1b8", -100, "a queen for a knight and a rook"},
+    };
+    for (const Case& c : Cases) {
+        CAPTURE(c.fen);
+        CAPTURE(c.move);
+        CAPTURE(c.why);
+        const Position white = fromFen(c.fen), black = swapColors(white);
+        std::string mirrored(c.move);
+        for (const std::size_t i : {1, 3}) mirrored[i] = char('1' + '8' - mirrored[i]);
+        const Move w = findMove(white, c.move), b = findMove(black, mirrored);
+        for (const int threshold : {INT_MIN, -1000, c.value - 1, c.value}) {
+            CHECK(seeAtLeast(white, w, threshold));
+            CHECK(seeAtLeast(black, b, threshold));
+        }
+        for (const int threshold : {c.value + 1, 2000, INT_MAX}) {
+            CHECK_FALSE(seeAtLeast(white, w, threshold));
+            CHECK_FALSE(seeAtLeast(black, b, threshold));
+        }
+    }
+}
+
+// The same rules, written the slow and obvious way: the exact result, with every attacker looked up from its own square.
+struct SlowExchange {
+    static constexpr int Values[] = {100, 300, 300, 500, 900, 0};
+    Piece board[64];
+    Square target;
+
+    Square leastAttacker(Color side) const {
+        Bitboard occupied = 0;
+        for (Square s = 0; s < 64; ++s)
+            if (board[s] != NoPiece) occupied |= bit(s);
+        for (int t = Pawn; t <= King; ++t)
+            for (Square s = 0; s < 64; ++s) {
+                if (board[s] != makePiece(side, PieceType(t))) continue;
+                const Bitboard reach = t == Pawn     ? attacks::pawn(side, s)
+                                       : t == Knight ? attacks::knight(s)
+                                       : t == Bishop ? attacks::bishop(s, occupied)
+                                       : t == Rook   ? attacks::rook(s, occupied)
+                                       : t == Queen  ? attacks::queen(s, occupied)
+                                                     : attacks::king(s);
+                if (reach & bit(target)) return s;
+            }
+        return NoSquare;
+    }
+
+    // What `side` wins by capturing on the target, or 0 if it is better to stop.
+    int best(Color side) const {
+        const Square from = leastAttacker(side);
+        if (from == NoSquare) return 0;
+        SlowExchange after = *this;
+        after.board[target] = board[from];
+        after.board[from] = NoPiece;
+        if (typeOf(board[from]) == King && after.leastAttacker(opposite(side)) != NoSquare) return 0;
+        return std::max(0, Values[typeOf(board[target])] - after.best(opposite(side)));
+    }
+};
+
+static int slowExchange(const Position& pos, Move m) {
+    SlowExchange after;
+    after.target = m.to();
+    for (Square s = 0; s < 64; ++s) after.board[s] = pos.pieceOn(s);
+    int gain = 0;
+    const Square captured = m.kind() == EnPassant ? m.to() ^ 8 : m.to();
+    if (after.board[captured] != NoPiece) gain = SlowExchange::Values[typeOf(after.board[captured])];
+    after.board[captured] = NoPiece;
+    after.board[m.to()] = after.board[m.from()];
+    after.board[m.from()] = NoPiece;
+    if (m.kind() == Promotion) {
+        gain += SlowExchange::Values[m.promotion()] - SlowExchange::Values[Pawn];
+        after.board[m.to()] = makePiece(pos.sideToMove(), m.promotion());
+    }
+    return gain - after.best(opposite(pos.sideToMove()));
+}
+
+TEST_CASE("exchange evaluation: equals a slow version in random games") {
+    playRandomGames([](const Position& pos, Move, const Position&) {
+        MoveList moves;
+        generateLegal(pos, moves);
+        for (int i = 0; i < moves.size; ++i) {
+            const int value = slowExchange(pos, moves.moves[i]);
+            if (seeAtLeast(pos, moves.moves[i], value) && !seeAtLeast(pos, moves.moves[i], value + 1)) continue;
+            FAIL_CHECK(pos.toFen(), " ", toText(moves.moves[i]), " is worth ", value);
+        }
+    });
 }
 
 TEST_SUITE_END();

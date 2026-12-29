@@ -8,14 +8,17 @@ namespace {
 constexpr int Value[6] = {100, 300, 300, 500, 900, 0};
 constexpr int FirstScore = 1 << 30;  // noisy scores are only from 16 * 100 - 5 to 16 * (900 + 800)
 
-// Always above 0, the score of a quiet move.
-int noisyScore(const Position& pos, Move m) {
+// What the move itself wins, before anything takes back.
+int gainOf(const Position& pos, Move m) {
     int gain = 0;
     if (m.kind() == EnPassant) gain = Value[Pawn];
     if (pos.pieceOn(m.to()) != NoPiece) gain = Value[typeOf(pos.pieceOn(m.to()))];
     if (m.kind() == Promotion) gain += Value[m.promotion()] - Value[Pawn];
-    return 16 * gain - typeOf(pos.pieceOn(m.from()));
+    return gain;
 }
+
+// Always above 0, the score of a quiet move.
+int noisyScore(const Position& pos, Move m) { return 16 * gainOf(pos, m) - typeOf(pos.pieceOn(m.from())); }
 
 }  // namespace
 
@@ -31,6 +34,33 @@ Move pickMove(MoveList& moves, int (&scores)[256], int i) {
     std::rotate(moves.moves + i, moves.moves + best, moves.moves + best + 1);
     std::rotate(scores + i, scores + best, scores + best + 1);
     return moves.moves[i];
+}
+
+bool seeAtLeast(const Position& pos, Move m, int threshold) {
+    const Square to = m.to();
+    const Color us = pos.sideToMove();
+    int won = gainOf(pos, m);  // by us, so far
+    int atRisk = Value[m.kind() == Promotion ? m.promotion() : typeOf(pos.pieceOn(m.from()))];  // the piece on `to`
+    if (won < threshold) return false;
+    if (won - atRisk >= threshold) return true;
+
+    Bitboard occupied = pos.occupied() ^ bit(m.from());
+    if (m.kind() == EnPassant) occupied ^= bit(to ^ 8);
+    // Each capture turns the result around: `side` loses if it cannot capture, and wins if losing the capturing
+    // piece as well would not turn it back. A pawn that captures on the last rank stays a pawn.
+    for (Color side = opposite(us);; side = opposite(side)) {
+        const Bitboard attackers = pos.attackersTo(to, occupied) & occupied & pos.pieces(side);
+        if (!attackers) return side != us;
+        int type = Pawn;
+        while (!(attackers & pos.pieces(side, PieceType(type)))) ++type;
+        occupied ^= bit(lowestSquare(attackers & pos.pieces(side, PieceType(type))));
+        if (type == King && (pos.attackersTo(to, occupied) & occupied & pos.pieces(opposite(side)))) return side != us;
+
+        won += side == us ? atRisk : -atRisk;
+        atRisk = Value[type];
+        if (side == us && won - atRisk >= threshold) return true;
+        if (side != us && won + atRisk < threshold) return false;
+    }
 }
 
 }  // namespace cb
