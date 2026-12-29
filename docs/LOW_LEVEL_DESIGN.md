@@ -773,7 +773,7 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 |---|---|---|---|
 | 1 | **Table** | Reuse earlier results | Section 12 |
 | 2 | **Zero-window search** (PVS) | Assume the first move is best, and only check that the others are not better | Later moves use window `(-alpha - 1, -alpha)`. If the score lands above `alpha` and below `beta`, search again with the full window |
-| 3 | **Killers** | Try quiet moves that just refuted a sibling | 2 per ply, newest first |
+| 3 | **Killers** | Try quiet moves that just refuted a sibling | 2 per ply, newest first. Cleared at the start of each search. Quiescence neither records nor uses them |
 | 4 | **History** | Prefer quiet moves that worked elsewhere | See below |
 | 5 | **Exchange evaluation** (SEE) | Work out who wins a series of captures on one square | Losing captures go last. Quiescence skips captures with SEE below 0 |
 | 6 | **Check extension** | Look one further when in check | `depth + 1` in check, while `ply < 2 * root depth`. Applies at every node, main line included and whatever the scores, and before the test for quiescence |
