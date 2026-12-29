@@ -1109,4 +1109,124 @@ TEST_CASE("a bad move planted in Table is never played") {
     }
 }
 
+// White plays one of five king moves: d1c1, d1e1, d1c2, d1d2, d1e2. Black can then take h5, or play h6g5, h6g7 or h6h7,
+// in this order. Planted evaluations say what each answer is worth to White at depth 2: 50 for all of them after d1c1,
+// and `worth` after the other four. An answer worth 50 or less refutes the king move. Returns the answers that refuted
+// those four, which is the first one tried of those that could.
+static std::string refutations(const int (&worth)[4][4], Engine& engine) {
+    const Position root = fromFen("8/8/7k/p6P/P7/8/8/3K4 w - - 0 1");
+    const Move ours[] = {makeMove(3, 2), makeMove(3, 4), makeMove(3, 10), makeMove(3, 11), makeMove(3, 12)};
+    const Move theirs[] = {makeMove(47, 39), makeMove(47, 38), makeMove(47, 54), makeMove(47, 55)};
+    auto plantEval = [&](const Position& pos, int eval) {
+        engine.table.store(pos.key(), 0, Move{}, MateBound - 1, eval, 0, Bound::Upper);
+    };
+    engine.table.clear();
+    for (int i = 0; i < 5; ++i) {
+        plantEval(after(root, {ours[i]}), i == 0 ? -100 : 0);  // so d1c1 is best at depth 1, and comes first at depth 2
+        for (int j = 0; j < 4; ++j) plantEval(after(root, {ours[i], theirs[j]}), i == 0 ? 50 : worth[i - 1][j]);
+    }
+    const Outcome outcome = searchTo(engine, 2, root);
+    CHECK(toText(outcome.infos[0].line[0]) == "d1c1");
+    CHECK(toText(outcome.result.best) == "d1c1");
+    std::string found;
+    for (int i = 1; i < 5; ++i) {
+        const auto hit = engine.table.probe(after(root, {ours[i]}).key(), 1);
+        REQUIRE(hit.has_value());
+        found += (i > 1 ? " " : "") + toText(hit->move);
+    }
+    return found;
+}
+
+static std::string refutations(const int (&worth)[4][4]) {
+    return refutations(worth, *std::make_unique<Engine>(OnlyTable));
+}
+
+TEST_CASE("quiet moves that refuted a sibling are tried first, the newest before the one before it") {
+    CHECK(refutations({{90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}}) == "h6g5 h6g5 h6g5 h6g5");
+    CHECK(refutations({{90, 90, 90, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}}) == "h6h7 h6h7 h6h7 h6h7");
+    // h7, then g7. Both could refute the third move, and g7 is newer.
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 0, 0}, {90, 0, 0, 0}}) == "h6h7 h6g7 h6g7 h6g7");
+    // The older one goes before moves that never refuted anything. That g7 did it twice does not push h7 out.
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 0, 0}, {90, 0, 90, 0}}) == "h6h7 h6g7 h6g7 h6h7");
+    // When the older one works again, it becomes the newer one, and the other one stays.
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 90, 0}, {90, 0, 0, 0}}) == "h6h7 h6g7 h6h7 h6h7");
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 90, 0}, {90, 0, 0, 90}}) == "h6h7 h6g7 h6h7 h6g7");
+    // Only the last two are kept.
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 0, 90, 90}, {90, 90, 0, 0}}) == "h6h7 h6g7 h6g5 h6g7");
+}
+
+TEST_CASE("a capture that refuted a sibling does not push out a quiet move") {
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {0, 90, 90, 90}, {90, 0, 90, 0}}) == "h6h7 h6g7 h6h5 h6h7");
+}
+
+TEST_CASE("a new search does not know what refuted moves in the search before it") {
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    CHECK(refutations({{90, 90, 90, 0}, {90, 90, 0, 90}, {90, 90, 0, 0}, {90, 90, 0, 0}}, *engine) ==
+          "h6h7 h6g7 h6g7 h6g7");
+    CHECK(refutations({{90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}, {90, 0, 0, 0}}, *engine) ==
+          "h6g5 h6g5 h6g5 h6g5");
+}
+
+TEST_CASE("each half-move has its own refutations") {
+    // At depth 3, White plays two king moves. Each of c3b2, c3d2, c3b4 and c3d4 leads to a square that no other first
+    // move can reach. Only these squares are worth anything to White, depending on the answer: h6h5, h6g5, h6g7, h6h7.
+    // An answer that does not refute White is itself refuted by the second king move. If those moves were kept in the
+    // same place as Black's, they would push out h6g7, and h6g5 would refute c3d4.
+    struct Line {
+        Move first, second;
+        int worth[4];
+        std::string_view refutation;
+    };
+    const Line lines[] = {
+        {makeMove(18, 9), makeMove(9, 0), {50, 50, 50, 50}, ""},  // the best line
+        {makeMove(18, 11), makeMove(11, 4), {90, 90, 0, 90}, "h6g7"},
+        {makeMove(18, 25), makeMove(25, 32), {90, 90, 90, 0}, "h6h7"},
+        {makeMove(18, 27), makeMove(27, 36), {90, 0, 0, 90}, "h6g7"},
+    };
+    const Move answers[] = {makeMove(47, 39), makeMove(47, 38), makeMove(47, 54), makeMove(47, 55)};
+    const Position root = fromFen("8/p7/P6k/7P/8/2K5/8/8 w - - 0 1");
+    const auto engine = std::make_unique<Engine>(OnlyTable);
+    // Plants an evaluation for the position, and for all that can follow by captures.
+    std::function<void(const Position&, int)> plant = [&](const Position& pos, int forWhite) {
+        const int eval = pos.sideToMove() == White ? forWhite : -forWhite;
+        engine->table.store(pos.key(), 0, Move{}, MateBound - 1, eval, 0, Bound::Upper);
+        MoveList moves;
+        generateLegal(pos, moves);
+        for (int i = 0; i < moves.size; ++i)
+            if (isNoisy(pos, moves.moves[i])) plant(after(pos, {moves.moves[i]}), forWhite);
+    };
+    MoveList firsts;
+    generateLegal(root, firsts);
+    // At depths 1 and 2, c3b2 is best, and only a capture refutes the others, so nothing is remembered.
+    for (int i = 0; i < firsts.size; ++i) {
+        const Move first = firsts.moves[i];
+        const bool best = first == lines[0].first;
+        plant(after(root, {first}), best ? 100 : 0);
+        for (int j = 0; j < 4; ++j) plant(after(root, {first, answers[j]}), best ? 50 : j == 0 ? 0 : 90);
+    }
+    Limits limits;
+    limits.depth = 3;
+    const std::atomic<bool> stop = false;
+    engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+        CHECK(info.line[0] == lines[0].first);
+        if (info.depth != 2) return;
+        engine->table.clear();
+        for (int i = 0; i < firsts.size; ++i)
+            for (int j = 0; j < 4; ++j) {
+                const Position answered = after(root, {firsts.moves[i], answers[j]});
+                MoveList seconds;
+                generateLegal(answered, seconds);
+                for (int k = 0; k < seconds.size; ++k) plant(after(answered, {seconds.moves[k]}), -900);
+            }
+        for (const Line& line : lines)
+            for (int j = 0; j < 4; ++j) plant(after(root, {line.first, answers[j], line.second}), line.worth[j]);
+    });
+    for (const Line& line : lines) {
+        CAPTURE(toText(line.first));
+        const auto hit = engine->table.probe(after(root, {line.first}).key(), 1);
+        REQUIRE(hit.has_value());
+        if (!line.refutation.empty()) CHECK(toText(hit->move) == line.refutation);
+    }
+}
+
 TEST_SUITE_END();

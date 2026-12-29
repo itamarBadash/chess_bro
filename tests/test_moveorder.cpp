@@ -30,9 +30,9 @@ static std::string toText(const MoveList& moves) {
 }
 
 // These moves in the order they are picked.
-static MoveList pickAll(const Position& pos, MoveList moves, Move first = {}) {
+static MoveList pickAll(const Position& pos, MoveList moves, Move first = {}, const Move (&killers)[2] = {}) {
     int scores[256];
-    scoreMoves(pos, moves, first, scores);
+    scoreMoves(pos, moves, first, killers, scores);
     for (int i = 0; i < moves.size; ++i) pickMove(moves, scores, i);
     return moves;
 }
@@ -77,7 +77,7 @@ TEST_CASE("equal moves and quiet moves keep the order they were generated in") {
         CAPTURE(pos.toFen());
         const MoveList moves = generated(pos, Gen::All);
         int scores[256];
-        scoreMoves(pos, moves, Move{}, scores);
+        scoreMoves(pos, moves, Move{}, {}, scores);
         std::vector<int> order(std::size_t(moves.size));
         std::iota(order.begin(), order.end(), 0);
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
@@ -109,6 +109,32 @@ TEST_CASE("the move to try first comes first, if it is in the list") {
     }
     CHECK(toText(pickAll(pos, moves, Move{})) == usual);
     CHECK(toText(pickAll(pos, moves, makeMove(8, 16))) == usual);  // a2a3: there is nothing on a2
+}
+
+TEST_CASE("the order is: the move to try first, noisy moves, the two killers, other quiet moves") {
+    const Position pos = fromFen("7k/8/8/3p4/4P3/8/8/K7 w - - 0 1");
+    const MoveList moves = generated(pos, Gen::All);
+    const Move exd5 = makeMove(28, 35), a1a2 = makeMove(0, 8), a1b1 = makeMove(0, 1), a1b2 = makeMove(0, 9),
+               e4e5 = makeMove(28, 36), missing = makeMove(8, 16);
+    REQUIRE(toText(pickAll(pos, moves)) == "e4d5 e4e5 a1b1 a1a2 a1b2");
+    CHECK(toText(pickAll(pos, moves, {}, {a1b2, a1a2})) == "e4d5 a1b2 a1a2 e4e5 a1b1");
+    CHECK(toText(pickAll(pos, moves, {}, {a1a2, a1b2})) == "e4d5 a1a2 a1b2 e4e5 a1b1");
+    CHECK(toText(pickAll(pos, moves, {}, {a1b2, {}})) == "e4d5 a1b2 e4e5 a1b1 a1a2");
+    CHECK(toText(pickAll(pos, moves, a1b1, {a1b2, a1a2})) == "a1b1 e4d5 a1b2 a1a2 e4e5");
+    // A killer that is also the move to try first, that cannot be played here, or that is a capture here
+    CHECK(toText(pickAll(pos, moves, a1b2, {a1b2, a1a2})) == "a1b2 e4d5 a1a2 e4e5 a1b1");
+    CHECK(toText(pickAll(pos, moves, a1a2, {a1b2, a1a2})) == "a1a2 e4d5 a1b2 e4e5 a1b1");
+    CHECK(toText(pickAll(pos, moves, {}, {missing, a1a2})) == "e4d5 a1a2 e4e5 a1b1 a1b2");
+    CHECK(toText(pickAll(pos, moves, {}, {exd5, a1a2})) == "e4d5 a1a2 e4e5 a1b1 a1b2");
+
+    int scores[256];
+    scoreMoves(pos, moves, a1b1, {a1b2, a1a2}, scores);
+    auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
+    CHECK(scoreOf(a1b1) == 1 << 30);
+    CHECK(scoreOf(exd5) == (1 << 28) + 16 * 100);
+    CHECK(scoreOf(a1b2) == (1 << 27) + 1);
+    CHECK(scoreOf(a1a2) == 1 << 27);
+    CHECK(scoreOf(e4e5) == 0);
 }
 
 static Move findMove(const Position& pos, std::string_view text) {

@@ -48,6 +48,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     stopped = false;
     table.newSearch();
     rootBest = Move{};
+    for (Frame& frame : frames) frame.killers[0] = frame.killers[1] = Move{};
     MoveList legal;
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
@@ -107,6 +108,13 @@ void Searcher::recordMove(Move m, int ply) {
     frame.lineLength = child.lineLength + 1;
 }
 
+void Searcher::recordKiller(const Position& pos, Move m, int ply) {
+    Move(&killers)[2] = frames[ply].killers;
+    if (isNoisy(pos, m) || m == killers[0]) return;
+    killers[1] = killers[0];
+    killers[0] = m;
+}
+
 std::optional<TableHit> Searcher::probe(const Position& pos, int ply) const {
     return features.table ? table.probe(pos.key(), ply) : std::nullopt;
 }
@@ -137,7 +145,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     generate(pos, Gen::All, moves);
     int scores[256];
     const Move first = ply == 0 && rootBest != Move{} ? rootBest : hit ? hit->move : Move{};
-    scoreMoves(pos, moves, first, scores);
+    scoreMoves(pos, moves, first, frames[ply].killers, scores);
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
@@ -164,7 +172,10 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (score <= alpha) continue;
         alpha = score;
         recordMove(m, ply);
-        if (alpha >= beta) break;
+        if (alpha >= beta) {
+            recordKiller(pos, m, ply);
+            break;
+        }
     }
     if (best == -Infinite) best = inCheck ? -Mate + ply : 0;  // no legal move
     store(pos, depth, oldAlpha, beta, ply, best, eval);
@@ -198,7 +209,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     MoveList moves;
     generate(pos, inCheck ? Gen::All : Gen::Noisy, moves);
     int scores[256];
-    scoreMoves(pos, moves, hit ? hit->move : Move{}, scores);
+    scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, scores);
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         Position next = pos;

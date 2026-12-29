@@ -6,7 +6,7 @@ namespace cb {
 namespace {
 
 constexpr int Value[6] = {100, 300, 300, 500, 900, 0};
-constexpr int FirstScore = 1 << 30;  // noisy scores are only from 16 * 100 - 5 to 16 * (900 + 800)
+constexpr int FirstScore = 1 << 30, NoisyScore = 1 << 28, KillerScore = 1 << 27;  // other quiet moves: 0
 
 // What the move itself wins, before anything takes back.
 int gainOf(const Position& pos, Move m) {
@@ -17,15 +17,22 @@ int gainOf(const Position& pos, Move m) {
     return gain;
 }
 
-// Always above 0, the score of a quiet move.
-int noisyScore(const Position& pos, Move m) { return 16 * gainOf(pos, m) - typeOf(pos.pieceOn(m.from())); }
+// The second part is from 16 * 100 - 5 to 16 * (900 + 800), so it never reaches another group.
+int noisyScore(const Position& pos, Move m) {
+    return NoisyScore + 16 * gainOf(pos, m) - typeOf(pos.pieceOn(m.from()));
+}
 
 }  // namespace
 
-void scoreMoves(const Position& pos, const MoveList& moves, Move first, int (&scores)[256]) {
+void scoreMoves(const Position& pos, const MoveList& moves, Move first, const Move (&killers)[2],
+                int (&scores)[256]) {
     for (int i = 0; i < moves.size; ++i) {  // "<=" would only fill one more score, which nothing reads
         const Move m = moves.moves[i];
-        scores[i] = m == first ? FirstScore : isNoisy(pos, m) ? noisyScore(pos, m) : 0;
+        scores[i] = m == first        ? FirstScore
+                    : isNoisy(pos, m) ? noisyScore(pos, m)
+                    : m == killers[0] ? KillerScore + 1
+                    : m == killers[1] ? KillerScore
+                                      : 0;
     }
 }
 

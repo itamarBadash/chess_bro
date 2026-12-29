@@ -47,6 +47,7 @@ struct Features {
 struct Frame {
     Move line[MaxPly + 1];  // best line from here
     int lineLength;
+    Move killers[2];  // the last two quiet moves that ended a node at this half-move, newest first
 };
 
 // Large, so always keep it on the heap.
@@ -55,7 +56,7 @@ public:
     explicit Searcher(Table& sharedTable, Features enabled = {}) : table(sharedTable), features(enabled) {}
     SearchResult run(const Position& root, std::vector<std::uint64_t> earlierKeys, const Limits& limits,
                      const std::atomic<bool>& stop, const InfoCallback& onInfo);
-    void newGame() {}  // clears move-ordering memory
+    void newGame() {}  // clears move-ordering memory: none yet, as every run clears the killers
 
 private:
     int search(const Position& pos, int depth, int alpha, int beta, int ply);
@@ -64,6 +65,7 @@ private:
     void enterNode(const Position& pos, int ply);
     bool isDraw(const Position& pos, int ply) const;
     void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
+    void recordKiller(const Position& pos, Move m, int ply);  // `m` just ended a node
     std::optional<TableHit> probe(const Position& pos, int ply) const;
     // For a node that is complete. `alpha` is the one it started with, and `best` its score.
     void store(const Position& pos, int depth, int alpha, int beta, int ply, int best, int eval);
