@@ -143,8 +143,20 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
-        const int score = -search(next, depth - 1, -beta, -alpha, ply + 1);
-        if (stopped) return 0;
+        // After the first legal move, a window of one point is enough to see that a move is not better. If it is
+        // better, and does not end this node, the full window finds its real score. That never happens if our own
+        // window is one point wide.
+        int score = 0;
+        bool full = !features.zeroWindow || best == -Infinite;
+        if (!full) {
+            score = -search(next, depth - 1, -alpha - 1, -alpha, ply + 1);
+            if (stopped) return 0;
+            full = score > alpha && score < beta;
+        }
+        if (full) {
+            score = -search(next, depth - 1, -beta, -alpha, ply + 1);
+            if (stopped) return 0;
+        }
         // "<" would change nothing in the first of the next two tests, as a score equal to `best` never beats `alpha`.
         // In the second it would record a move that is no better than what we had, and Table would keep it.
         if (score <= best) continue;
@@ -165,7 +177,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
     if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
-    // No test gets here before row 2 of stage 4: Table can only shorten the work where the window is one point wide.
+    // No test gets here before row 6 of stage 4: reaching such a long line takes too many positions.
     if (ply >= MaxPly) return evaluate(pos);
 
     const auto hit = probe(pos, ply);

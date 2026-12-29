@@ -32,7 +32,8 @@ static Position fromFen(std::string_view fen) {
 }
 
 // A Searcher with its own Table. Most tests are about the plain search, so they turn everything else off.
-constexpr Features Plain{false, false, false}, OnlyTable{true, false, false};
+constexpr Features Plain{false, false, false}, OnlyTable{true, false, false}, OnlyZeroWindow{false, true, false},
+    TableAndZeroWindow{true, true, false};
 struct Engine {
     Table table{1};
     Searcher searcher;
@@ -121,28 +122,29 @@ TEST_CASE("every depth is reported once, with a best line of legal moves") {
         {"8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4},
         {"7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 5},
     };
-    for (const auto& [fen, depth] : cases) {
-        CAPTURE(fen);
-        const Outcome outcome = searchTo(depth, fromFen(fen));
-        REQUIRE(int(outcome.infos.size()) == depth);
-        for (int i = 0; i < depth; ++i) {
-            CHECK(outcome.infos[i].depth == i + 1);
-            CHECK(!outcome.infos[i].line.empty());
-            Position pos = fromFen(fen);
-            for (const Move m : outcome.infos[i].line) {
-                CAPTURE(toText(m));
-                MoveList legal;
-                generateLegal(pos, legal);
-                REQUIRE(std::count(legal.moves, legal.moves + legal.size, m) == 1);
-                pos.play(m);
+    for (const Features features : {Plain, Features{}})
+        for (const auto& [fen, depth] : cases) {
+            CAPTURE(fen);
+            const Outcome outcome = searchTo(*std::make_unique<Engine>(features), depth, fromFen(fen));
+            REQUIRE(int(outcome.infos.size()) == depth);
+            for (int i = 0; i < depth; ++i) {
+                CHECK(outcome.infos[i].depth == i + 1);
+                CHECK(!outcome.infos[i].line.empty());
+                Position pos = fromFen(fen);
+                for (const Move m : outcome.infos[i].line) {
+                    CAPTURE(toText(m));
+                    MoveList legal;
+                    generateLegal(pos, legal);
+                    REQUIRE(std::count(legal.moves, legal.moves + legal.size, m) == 1);
+                    pos.play(m);
+                }
             }
+            const SearchInfo& last = outcome.infos.back();
+            CHECK(outcome.result.best == last.line[0]);
+            CHECK(outcome.result.score == last.score);
+            CHECK(outcome.result.depth == depth);
+            CHECK(outcome.result.nodes == last.nodes);
         }
-        const SearchInfo& last = outcome.infos.back();
-        CHECK(outcome.result.best == last.line[0]);
-        CHECK(outcome.result.score == last.score);
-        CHECK(outcome.result.depth == depth);
-        CHECK(outcome.result.nodes == last.nodes);
-    }
 }
 
 TEST_CASE("the best line goes all the way to the mate") {
@@ -408,29 +410,31 @@ static bool isLegal(const Position& pos, Move m) {
 
 TEST_CASE("a position limit is exact, and the result is from the last finished depth") {
     const Position pos = Position::start();
-    const auto searcher = std::make_unique<Engine>();
-    const Outcome full = searchTo(*searcher, 4, pos);
-    // Around the end of the first two depths, and around the 2,048 positions between looks at the clock.
-    const std::uint64_t one = full.infos[0].nodes, two = full.infos[1].nodes;
-    for (const std::uint64_t limit : {std::uint64_t{1}, std::uint64_t{2}, one - 1, one, one + 1, two, two + 1,
-                                      std::uint64_t{2047}, std::uint64_t{2048}, std::uint64_t{2049}}) {
-        CAPTURE(limit);
-        REQUIRE(limit < full.result.nodes);
-        Limits limits;
-        limits.depth = 4;
-        limits.nodes = limit;
-        const Outcome outcome = searchWith(*searcher, pos, limits);
-        CHECK(outcome.result.nodes == limit);
-        CHECK(isLegal(pos, outcome.result.best));
+    for (const Features features : {Plain, OnlyZeroWindow}) {
+        const auto searcher = std::make_unique<Engine>(features);
+        const Outcome full = searchTo(*searcher, 4, pos);
+        // Around the end of the first two depths, and around the 2,048 positions between looks at the clock.
+        const std::uint64_t one = full.infos[0].nodes, two = full.infos[1].nodes;
+        for (const std::uint64_t limit : {std::uint64_t{1}, std::uint64_t{2}, one - 1, one, one + 1, two, two + 1,
+                                          std::uint64_t{2047}, std::uint64_t{2048}, std::uint64_t{2049}}) {
+            CAPTURE(limit);
+            REQUIRE(limit < full.result.nodes);
+            Limits limits;
+            limits.depth = 4;
+            limits.nodes = limit;
+            const Outcome outcome = searchWith(*searcher, pos, limits);
+            CHECK(outcome.result.nodes == limit);
+            CHECK(isLegal(pos, outcome.result.best));
 
-        // A depth counts only if it finished before the limit.
-        std::size_t finished = 0;
-        while (full.infos[finished].nodes < limit) ++finished;
-        REQUIRE(outcome.infos.size() == finished);
-        CHECK(outcome.result.depth == int(finished));
-        if (finished > 0) {
-            CHECK(outcome.result.best == full.infos[finished - 1].line[0]);
-            CHECK(outcome.result.score == full.infos[finished - 1].score);
+            // A depth counts only if it finished before the limit.
+            std::size_t finished = 0;
+            while (full.infos[finished].nodes < limit) ++finished;
+            REQUIRE(outcome.infos.size() == finished);
+            CHECK(outcome.result.depth == int(finished));
+            if (finished > 0) {
+                CHECK(outcome.result.best == full.infos[finished - 1].line[0]);
+                CHECK(outcome.result.score == full.infos[finished - 1].score);
+            }
         }
     }
 }
@@ -635,6 +639,58 @@ TEST_CASE("the previous best move is tried first at the root") {
     CHECK(toText(outcome.infos[0].line[0]) == "a1a7");
     CHECK(toText(outcome.infos[1].line[0]) == "a1a7");
     CHECK(outcome.infos[1].score == 0);
+}
+
+TEST_CASE("zero-window search finds the same score, move and line as plain alpha-beta") {
+    std::vector<Position> positions;
+    int count = 0;
+    playRandomGames([&](const Position&, Move, const Position& pos) {
+        if (++count % 100 == 0) positions.push_back(pos);
+    });
+    REQUIRE(positions.size() > 50);
+    std::uint64_t plainNodes = 0, nodes = 0;
+    for (const Position& pos : positions) {
+        CAPTURE(pos.toFen());
+        const Outcome plain = searchTo(3, pos);
+        const Outcome zeroWindow = searchTo(*std::make_unique<Engine>(OnlyZeroWindow), 3, pos);
+        REQUIRE(zeroWindow.infos.size() == plain.infos.size());
+        for (std::size_t i = 0; i < plain.infos.size(); ++i) {
+            CHECK(zeroWindow.infos[i].score == plain.infos[i].score);
+            CHECK(zeroWindow.infos[i].line == plain.infos[i].line);
+        }
+        plainNodes += plain.result.nodes;
+        nodes += zeroWindow.result.nodes;
+    }
+    CHECK(nodes < plainNodes);
+}
+
+TEST_CASE("exact position counts with zero-window search") {
+    const struct { std::string fen; std::vector<std::uint64_t> totals; } cases[] = {
+        // The only legal move is not the first one tried, and still gets the full window at once.
+        {"7k/1R6/8/8/8/8/R7/6K1 b - - 0 1", {2}},
+        // e3e4 with its answer, a1b1 twice as it is better, a1a2 once as it is equal, a1b2 twice.
+        {"8/8/8/4k3/8/4P3/8/K7 w - - 0 1", {8}},
+        // At depth 1, h8g8 is searched twice. Depth 2 takes 7 more: the root, h8g8 and its 3 answers, a5a6 and the
+        // answer that refutes it. Depth 3 takes more if a move that ends a node is searched twice.
+        {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {4, 11, 44}},
+    };
+    for (const auto& [fen, totals] : cases) {
+        CAPTURE(fen);
+        const Outcome outcome = searchTo(*std::make_unique<Engine>(OnlyZeroWindow), int(totals.size()), fromFen(fen));
+        REQUIRE(outcome.infos.size() == totals.size());
+        for (std::size_t i = 0; i < totals.size(); ++i) CHECK(outcome.infos[i].nodes == totals[i]);
+    }
+}
+
+TEST_CASE("zero-window search and Table together save more than each alone") {
+    // Table can only end a node if the window is exactly one point wide. With two points, "both" would be 49,813.
+    const Position pos = fromFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1");
+    auto nodes = [&](Features features) {
+        return searchTo(*std::make_unique<Engine>(features), 4, pos).result.nodes;
+    };
+    const std::uint64_t table = nodes(OnlyTable), zeroWindow = nodes(OnlyZeroWindow), both = nodes(TableAndZeroWindow);
+    CHECK(both * 3 < table * 2);
+    CHECK(both * 3 < zeroWindow * 2);
 }
 
 // The rest is about Table.
@@ -928,11 +984,11 @@ TEST_CASE("every search makes older entries less valuable") {
     CHECK(upperOrLower >= 1);
 }
 
-TEST_CASE("a stopped search stores nothing for the nodes it did not finish") {
+static void checkStoppedSearches(Features features) {
     const Position pos = fromFen("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1");
     MoveList legal;
     generateLegal(pos, legal);
-    const auto engine = std::make_unique<Engine>(OnlyTable);
+    const auto engine = std::make_unique<Engine>(features);
     auto entries = [&] {  // the root, then every position after one move
         std::vector<std::string> all{text(engine->table.probe(pos.key(), 0))};
         for (int i = 0; i < legal.size; ++i)
@@ -960,6 +1016,11 @@ TEST_CASE("a stopped search stores nothing for the nodes it did not finish") {
             for (std::size_t i = 1; i < found.size(); ++i) CHECK((found[i] == "miss" || found[i] == finished[i]));
         }
     }
+}
+
+TEST_CASE("a stopped search stores nothing for the nodes it did not finish") {
+    checkStoppedSearches(OnlyTable);
+    checkStoppedSearches(TableAndZeroWindow);
 }
 
 TEST_CASE("the move from Table is tried first") {
