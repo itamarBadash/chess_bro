@@ -605,7 +605,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Done when:** the file is there, someone has looked over 20 of its positions, and the count for `main` is written here.
 - **Commit:** `Add mistake collection`, on `main`, no match
 
-### [ ] 4.1 Table on its own
+### [x] 4.1 Table on its own
 
 - **Who:** Dev A, alongside 4.6a.
 - **Builds:** the `Table` class. Search does not use it yet.
