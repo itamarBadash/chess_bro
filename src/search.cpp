@@ -162,9 +162,10 @@ void Searcher::store(const Position& pos, int depth, int alpha, int beta, int pl
     table.store(pos.key(), ply, m, best, eval, depth, bound);
 }
 
-int Searcher::search(const Position& pos, int depth, int alpha, int beta, int ply) {
+int Searcher::search(const Position& pos, int depth, int alpha, int beta, int ply, Move without) {
     const bool inCheck = pos.inCheck();
-    if (features.shortcuts && inCheck) depth = depthInCheck(depth, ply, rootDepth);
+    const bool whole = without == Move{};  // all moves
+    if (features.shortcuts && inCheck && whole) depth = depthInCheck(depth, ply, rootDepth);
     if (depth <= 0) return quiesce(pos, alpha, beta, ply);
 
     enterNode(pos, ply);
@@ -173,13 +174,13 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     if (ply >= MaxPly) return evaluate(pos);
 
     const auto hit = probe(pos, ply);
-    if (hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
+    if (whole && hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
     const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
     const bool shortcuts = features.shortcuts && allowsShortcuts(inCheck, alpha, beta);
     frames[ply].staticEval = eval;
     const bool improving = isImproving(eval, ply >= 2 ? frames[ply - 2].staticEval : NoScore);
-    if (shortcuts && farAhead(depth, eval, beta, improving)) return eval;
-    if (shortcuts && triesPass(pos, depth, eval, beta, frames[ply - 1].current == Move{})) {
+    if (whole && shortcuts && farAhead(depth, eval, beta, improving)) return eval;
+    if (whole && shortcuts && triesPass(pos, depth, eval, beta, frames[ply - 1].current == Move{})) {
         Position next = pos;
         next.playNull();
         frames[ply].current = Move{};
@@ -189,6 +190,16 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     }
     const Move known = hit ? hit->move : Move{};
     if (features.shortcuts && ply > 0 && bestUnknown(depth, known, inCheck, alpha, beta)) --depth;
+
+    Move singular{};
+    if (whole && features.shortcuts && hit && maybeSingular(*hit, depth, ply, rootDepth)) {
+        const int limit = singularLimit(hit->score, depth);
+        const int others = search(pos, singularDepth(depth), limit - 1, limit, ply, known);
+        if (stopped) return 0;
+        frames[ply].lineLength = 0;  // that search left its own best line there
+        if (others < limit) singular = known;
+        else if (shortcuts && limit >= beta) return limit;  // two moves are good enough
+    }
 
     const int oldAlpha = alpha;
     const bool mainLine = beta - alpha > 1;
@@ -204,6 +215,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
+        if (m == without) continue;
         const bool quiet = !isNoisy(pos, m);
         if (shortcuts && quiet &&
             (tooLate(depth, quiets.size, best, improving) || tooFarBehind(depth, eval, alpha, best)))
@@ -233,7 +245,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
             full = score > alpha && score < beta;
         }
         if (full) {
-            score = -search(next, depth - 1, -beta, -alpha, ply + 1);
+            score = -search(next, m == singular ? depth : depth - 1, -beta, -alpha, ply + 1);
             if (stopped) return 0;
         }
         if (quiet) quiets.add(m);
@@ -249,6 +261,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
             break;
         }
     }
+    if (!whole) return best == -Infinite ? alpha : best;
     if (best == -Infinite) best = inCheck ? -Mate + ply : 0;  // no legal move
     store(pos, depth, oldAlpha, beta, ply, best, eval);
     return best;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "moveorder.h"
+#include "table.h"
 
 #include <algorithm>
 #include <array>
@@ -20,10 +21,12 @@ inline void updateHistory(std::int16_t& value, int bonus) {
     value = std::int16_t(value + bonus - value * std::abs(bonus) / HistoryLimit);
 }
 
-// The depth in check. A line can only get about twice as long as the root's depth, so a series of checks ends. Table
-// has no room for a depth above MaxPly - 1.
+// A line can only get about twice as long as the root's depth, so a series of checks ends.
+constexpr bool mayExtend(int ply, int rootDepth) { return ply < 2 * rootDepth; }
+
+// The depth in check. Table has no room for a depth above MaxPly - 1.
 constexpr int depthInCheck(int depth, int ply, int rootDepth) {
-    return ply < 2 * rootDepth ? std::min(depth + 1, MaxPly - 1) : depth;
+    return mayExtend(ply, rootDepth) ? std::min(depth + 1, MaxPly - 1) : depth;
 }
 
 constexpr bool isMate(int score) { return std::abs(score) >= MateBound; }
@@ -78,6 +81,16 @@ inline int depthAfterQuiet(int depth, int moveNumber, bool mainLine, bool killer
 constexpr bool bestUnknown(int depth, Move known, bool inCheck, int alpha, int beta) {
     return depth >= 4 && known == Move{} && !inCheck && !isMate(alpha) && (!isMate(beta) || beta == Infinite);
 }
+
+// Singular extension: the Table move gets one more half-move if it is much better than all others. Is it worth finding
+// out? Only if Table knows its score well enough.
+constexpr bool maybeSingular(const TableHit& hit, int depth, int ply, int rootDepth) {
+    return ply > 0 && depth >= 8 && mayExtend(ply, rootDepth) && hit.move != Move{} && hit.depth >= depth - 3 &&
+           hit.bound != Bound::Upper && !isMate(hit.score);
+}
+// It is much better if no other move reaches this score, searched with this depth.
+constexpr int singularLimit(int score, int depth) { return score - 2 * depth; }
+constexpr int singularDepth(int depth) { return (depth - 1) / 2; }
 
 // Late move pruning: after this many quiet moves, the other quiet ones are hardly worth a look. `best` is a mate score
 // too while nothing was searched, so the first move is never skipped, and a side that gets mated tries everything.

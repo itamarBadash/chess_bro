@@ -64,7 +64,9 @@ public:
 
 private:
     friend struct Inside;  // for tests
-    int search(const Position& pos, int depth, int alpha, int beta, int ply);
+    // With `without`, looks if any other move beats alpha. Then the result is not about the position, so Table never
+    // sees it.
+    int search(const Position& pos, int depth, int alpha, int beta, int ply, Move without = {});
     int quiesce(const Position& pos, int alpha, int beta, int ply);
     std::int64_t elapsedMs() const;
     void enterNode(const Position& pos, int ply);

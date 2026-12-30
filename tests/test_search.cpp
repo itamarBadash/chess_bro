@@ -38,6 +38,26 @@ struct cb::Inside {
         s.recordCutoff(pos, quiets, depth, ply);
     }
     static const FollowUps* followUps(Searcher& s, int ply, int back) { return s.followUps(ply, back); }
+    // As if a search had just started, so that search() can be called for any node.
+    static void prepare(Searcher& s, int rootDepth) {
+        static const std::atomic<bool> stop = false;
+        s.keys.assign(MaxPly + 1, 0);
+        s.rootIndex = s.selDepth = 0;
+        s.nodes = 0;
+        s.nodeLimit = std::numeric_limits<std::uint64_t>::max();
+        s.rootDepth = rootDepth;
+        s.hardMs = std::numeric_limits<std::int64_t>::max();
+        s.start = std::chrono::steady_clock::now();
+        s.stopRequest = &stop;
+        s.stopped = false;
+        for (Frame& frame : s.frames) {
+            frame.current = frame.killers[0] = frame.killers[1] = Move{};
+            frame.staticEval = NoScore;
+        }
+    }
+    static int search(Searcher& s, const Position& pos, int depth, int alpha, int beta, int ply, Move without = {}) {
+        return s.search(pos, depth, alpha, beta, ply, without);
+    }
 };
 
 static Position fromFen(std::string_view fen) {
@@ -2765,6 +2785,282 @@ TEST_CASE("late move pruning: the quiet moves of a node with many, and the reduc
         }
         CHECK(searched == (before == -2 ? 13 : 6));
     }
+}
+
+TEST_CASE("singular extension: when a Table move may get one") {
+    const TableHit good{D1e1, 50, 0, 5, Bound::Lower};
+    CHECK(maybeSingular(good, 8, 1, 10));
+    CHECK(!maybeSingular(good, 8, 0, 10));
+    CHECK(!maybeSingular(good, 7, 1, 10));
+    CHECK(maybeSingular(good, 8, 19, 10));  // up to twice the depth of the root, as in check
+    CHECK(!maybeSingular(good, 8, 20, 10));
+    auto with = [&](auto change, int depth = 8) {
+        TableHit hit = good;
+        change(hit);
+        return maybeSingular(hit, depth, 1, 10);
+    };
+    CHECK(!with([](TableHit& hit) { hit.move = Move{}; }));
+    CHECK(!with([](TableHit& hit) { hit.depth = 4; }));
+    CHECK(!with([](TableHit&) {}, 9));
+    CHECK(with([](TableHit& hit) { hit.depth = 6; }, 9));
+    CHECK(with([](TableHit& hit) { hit.bound = Bound::Exact; }));
+    CHECK(!with([](TableHit& hit) { hit.bound = Bound::Upper; }));
+    for (const int sign : {1, -1}) {
+        CHECK(with([&](TableHit& hit) { hit.score = sign * (MateBound - 1); }));
+        CHECK(!with([&](TableHit& hit) { hit.score = sign * MateBound; }));
+    }
+    CHECK(singularLimit(50, 8) == 34);
+    CHECK(singularLimit(-50, 11) == -72);
+    CHECK(singularDepth(8) == 3);
+    CHECK(singularDepth(9) == 4);
+    CHECK(singularDepth(MaxPly - 1) == 63);
+}
+
+// A node on its own, searched directly. Table has an entry for it with the move `known`, and settles both the position
+// after each move, up to a depth of `depth` - 1, and everything after that. A pass would give 5000. All scores are for
+// the side to move.
+struct Lone {
+    Position pos;
+    Move known;
+    int alpha, beta;
+    int others = 33;               // what the other moves lead to
+    int depth = 8;                 // with the extension for check
+    int score = 50, hitDepth = 5;  // of the entry. `known` leads to that score, and the others are compared with 34
+    Bound bound = Bound::Lower;
+    int eval = -1;
+    int ply = 1;
+    Features features = {};
+    int less = 0;  // that much less depth in the entries after each move
+};
+
+struct Looked {
+    std::unique_ptr<Engine> engine;
+    int result;
+    bool stored;       // the node, so its moves were searched to the end
+    std::string more;  // the moves for which the entry with `depth` - 1 was not enough
+};
+
+static Looked look(const Lone& w, Move without = {}, int withoutDepth = 0) {
+    Looked found{std::make_unique<Engine>(w.features), 0, false, ""};
+    Table& table = found.engine->table;
+    Searcher& s = found.engine->searcher;
+    Inside::prepare(s, 10);
+    Inside::frame(s, w.ply - 1).current = makeMove(8, 16);  // not a pass
+    Inside::frame(s, w.ply - 1).piece = makePiece(opposite(w.pos.sideToMove()), Pawn);
+    plant(table, w.pos, w.score, w.pos.inCheck() ? NoScore : w.eval, w.hitDepth, w.known, w.bound);
+    MoveList moves;
+    generateLegal(w.pos, moves);
+    REQUIRE(isLegal(w.pos, w.known));
+    const int childDepth = (without == Move{} ? w.depth : withoutDepth) - 1 - w.less;
+    for (int i = 0; i < moves.size; ++i) {
+        const Position next = after(w.pos, {moves.moves[i]});
+        const int score = moves.moves[i] == w.known ? w.score : w.others;
+        plant(table, next, -score, next.inCheck() ? NoScore : -5000, childDepth);
+        for (const Position& later : childrenOf(next)) plant(table, later, score, 0, 100);
+    }
+    if (!w.pos.inCheck()) {
+        Position passed = w.pos;
+        passed.playNull();
+        plant(table, passed, -5000, 0, 100);
+    }
+    const std::string before = text(table.probe(w.pos.key(), 0));
+    const bool extended = w.features.shortcuts && w.pos.inCheck();
+    found.result = without == Move{}
+                       ? Inside::search(s, w.pos, extended ? w.depth - 1 : w.depth, w.alpha, w.beta, w.ply)
+                       : Inside::search(s, w.pos, withoutDepth, w.alpha, w.beta, w.ply, without);
+    found.stored = text(table.probe(w.pos.key(), 0)) != before;
+    for (int i = 0; i < moves.size; ++i) {
+        const auto hit = table.probe(after(w.pos, {moves.moves[i]}).key(), 0);
+        if (hit->bound != Bound::Exact || hit->depth != childDepth) found.more += toText(moves.moves[i]) + " ";
+    }
+    return found;
+}
+
+// White's king can go to a1 and c1. In the others Black is in check, and the king can go to a7 and b7, or only to a7.
+static Position twoMoves() { return corridor(1, 2, White); }
+constexpr Move B1a1 = makeMove(1, 0), B1c1 = makeMove(1, 2), A8a7 = makeMove(56, 48);
+static const char* const TwoAnswers = "k6R/8/8/8/8/8/8/K7 b - - 0 1",
+                 *const OneAnswer = "k6R/8/P7/8/8/8/8/K7 b - - 0 1";
+
+TEST_CASE("singular extension: the Table move gets one more if no other comes near it, and only that move") {
+    // White's window is from 60 to 61, so both moves are searched.
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 60, .beta = 61};
+    CHECK(look(w).more == "b1a1 ");
+    CHECK(look(w).result == 50);
+    CHECK(look(w).stored);
+    auto more = [&](auto change) {
+        Lone other = w;
+        change(other);
+        return look(other).more;
+    };
+    CHECK(more([](Lone& o) { o.others = 34; }) == "");
+    CHECK(more([](Lone& o) { o.bound = Bound::Exact; }) == "b1a1 ");
+    CHECK(more([](Lone& o) { o.bound = Bound::Upper; }) == "");
+    CHECK(more([](Lone& o) { o.hitDepth = 4; }) == "");
+    CHECK(more([](Lone& o) { o.depth = 7; }) == "");
+    CHECK(more([](Lone& o) { o.ply = 19; }) == "b1a1 ");
+    CHECK(more([](Lone& o) { o.ply = 20; }) == "");
+    CHECK(more([](Lone& o) { o.features = TableAndZeroWindow; }) == "");
+    // In check too. There the depth includes the extension for it.
+    const Lone check{.pos = fromFen(TwoAnswers), .known = A8a7, .alpha = 60, .beta = 61};
+    CHECK(look(check).more == "a8a7 ");
+}
+
+TEST_CASE("singular extension: an only move always gets it") {
+    for (const auto& [pos, known] : {std::pair{corridor(0, 2, White), makeMove(0, 1)}, {fromFen(OneAnswer), A8a7}}) {
+        CAPTURE(pos.toFen());
+        REQUIRE(childrenOf(pos).size() == 1);
+        const Lone w{.pos = pos, .known = known, .alpha = 60, .beta = 61};
+        CHECK(look(w).more == toText(known) + " ");
+        // Without it the search says that nothing beats alpha, and not that this is mate or stalemate.
+        for (const int alpha : {-200, 33, 5000}) {
+            Lone other = w;
+            other.alpha = alpha;
+            other.beta = alpha + 1;
+            const Looked found = look(other, known, 3);
+            CHECK(found.result == alpha);
+            CHECK(!found.stored);
+        }
+    }
+}
+
+TEST_CASE("singular extension: on the main line too") {
+    // Table settles nothing on the main line, so both moves are searched there, b1c1 because it turns out to be better.
+    // The depths after them are one less than what was asked for, because Table has no move for those positions.
+    auto depths = [](int others) {
+        const Looked found = look({.pos = twoMoves(), .known = B1a1, .alpha = -100, .beta = 100, .others = others});
+        std::string result;
+        for (const Move m : {B1a1, B1c1})
+            result += std::to_string(found.engine->table.probe(after(twoMoves(), {m}).key(), 0)->depth) + " ";
+        return result;
+    };
+    CHECK(depths(33) == "7 6 ");
+    CHECK(depths(34) == "6 6 ");
+}
+
+TEST_CASE("singular extension: two good moves end a node, but not on the main line, in check or near a mate") {
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = 34};
+    const Looked ended = look(w);
+    CHECK(ended.result == 34);
+    CHECK(look({.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = 40}).result == 34);
+    CHECK(!ended.stored);
+    auto stored = [&](auto change) {
+        Lone other = w;
+        change(other);
+        return look(other).stored;
+    };
+    CHECK(stored([](Lone& o) { o.others = 33; }));                                  // the Table move is singular
+    CHECK(stored([](Lone& o) { o.alpha = 34, o.beta = 35; }));                      // 34 is not enough
+    CHECK(stored([](Lone& o) { o.alpha = 32; }));                                   // the main line
+    // The evaluation is below beta, or the node ends for another reason.
+    CHECK(stored([](Lone& o) { o.alpha = o.eval = -MateBound, o.beta = -MateBound + 1; }));  // a mate score
+    CHECK(!stored([](Lone& o) { o.alpha = o.eval = -MateBound + 1, o.beta = -MateBound + 2; }));
+    CHECK(stored([](Lone& o) { o.pos = fromFen(TwoAnswers), o.known = A8a7; }));  // in check
+}
+
+TEST_CASE("singular extension: the best line of the search without the Table move is forgotten") {
+    // Without b1a1, b1c1 is good enough. But neither beats White's alpha of 100, so the node has no new best move.
+    const Looked found = look({.pos = twoMoves(), .known = B1a1, .alpha = 100, .beta = 101, .others = 40});
+    CHECK(text(found.engine->table.probe(twoMoves().key(), 0)) == "b1a1, at most 50, eval -1, depth 8");
+    CHECK(Inside::frame(found.engine->searcher, 1).lineLength == 0);
+}
+
+TEST_CASE("singular extension: the search without a move does not use what Table says about the node") {
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .hitDepth = 100};
+    for (const int others : {20, 40}) {
+        CAPTURE(others);
+        Lone other = w;
+        other.others = others;
+        const Looked found = look(other, B1a1, 3);
+        CHECK(found.result == others);
+        CHECK(!found.stored);
+    }
+    // Black in check: no second extension, so an entry with a depth of 2 is enough after b7.
+    const Lone check{.pos = fromFen(TwoAnswers), .known = A8a7, .alpha = 33, .beta = 34};
+    CHECK(look(check, A8a7, 3).result == 33);
+    CHECK(look(check, A8a7, 3).more == "");
+}
+
+TEST_CASE("singular extension: the search without a move does not end early because the position is good") {
+    // Reverse futility would return the evaluation, and the pass would give 5000.
+    for (const int eval : {40, 5000}) {
+        CAPTURE(eval);
+        Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = -5000, .eval = eval};
+        CHECK(look(w, B1a1, 3).result == -5000);
+        CHECK(look(w, B1a1, 6).result == -5000);
+    }
+}
+
+TEST_CASE("singular extension: the search without a move does not look for a singular one") {
+    // It would find that b1c1 reaches 34, and return that.
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 0, .beta = 1, .others = 40, .hitDepth = 100};
+    CHECK(look(w, B1a1, 8).result == 40);
+}
+
+TEST_CASE("singular extension: the move left out counts nowhere") {
+    // b1c1 ends the node. The histories get better for it, and not worse for b1a1.
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = 40};
+    const Looked found = look(w, B1a1, 3);
+    CHECK(Inside::frame(found.engine->searcher, 1).killers[0] == B1c1);
+    const FollowUps& after = *Inside::followUps(found.engine->searcher, 1, 1);
+    CHECK(after[makePiece(White, King)][B1c1.to()] > 0);
+    CHECK(after[makePiece(White, King)][B1a1.to()] == 0);
+    // Five moves. Without one of them, only the last is the fourth, and gets one less. The entries are enough for that.
+    const Lone five{.pos = fromFen("k7/8/6p1/6P1/8/8/K7/8 w - - 0 1"), .known = makeMove(8, 0), .alpha = 60, .beta = 61,
+                    .less = 1};
+    REQUIRE(childrenOf(five.pos).size() == 5);
+    const std::string more = look(five, five.known, 3).more;
+    CAPTURE(more);
+    CHECK(more.size() == 3 * 5);
+}
+
+TEST_CASE("singular extension: a position that is good enough by itself comes first") {
+    const Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = 34, .eval = 5000};
+    CHECK(look(w).result == 5000);
+}
+
+// The most depth in Table for a position after `plies` half-moves, compared with what the depth of the root and the
+// checks on the way there allow. Only a singular extension gives more than that.
+static int extraDepth(const Table& table, const Position& pos, int depth, int plies) {
+    if (plies == 0) {
+        const auto hit = table.probe(pos.key(), 0);
+        return hit ? hit->depth - depth : -MaxPly;
+    }
+    int most = -MaxPly;
+    for (const Position& next : childrenOf(pos))
+        most = std::max(most, extraDepth(table, next, depth - 1 + next.inCheck(), plies - 1));
+    return most;
+}
+
+TEST_CASE("singular extension: mates are still found at depth 10, where it is used") {
+    const Position matedNext = fromFen("7k/1R6/8/8/8/8/R7/6K1 b - - 0 1");
+    const auto engine = std::make_unique<Engine>(Features{});
+    CHECK(searchTo(*engine, 10, matedNext).result.score == -(Mate - 2));
+    CHECK(extraDepth(engine->table, matedNext, 10, 3) == 1);
+    CHECK(searchTo(*std::make_unique<Engine>(Features{}), 10, fromFen("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")).result.score ==
+          -Mate);
+    CHECK(searchTo(*std::make_unique<Engine>(Features{}), 10, fromFen("7k/5Q2/8/6K1/8/8/8/8 b - - 0 1")).result.score ==
+          0);
+
+    // Mate in 1, from the root and one half-move later. There Table has the mating move, with a score that is no mate
+    // but that no other move reaches. So the mating move gets the extension.
+    const Position mate = fromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");
+    const Move d1d8 = makeMove(3, 59);
+    const auto second = std::make_unique<Engine>(Features{});
+    CHECK(searchTo(*second, 10, mate).result.score == Mate - 1);
+    second->table.clear();
+    plant(second->table, mate, 2000, evaluate(mate), 7, d1d8, Bound::Lower);
+    Inside::prepare(second->searcher, 10);
+    CHECK(Inside::search(second->searcher, mate, 10, -Infinite, Infinite, 1) == Mate - 2);
+    CHECK(second->table.probe(after(mate, {d1d8}).key(), 0)->depth == 11);  // 10 without it, as this is check
+}
+
+// 20 seconds under asan.
+TEST_CASE("singular extension: mate in 2 is still found at depth 10, where it is used" * doctest::test_suite("slow")) {
+    const Position pos = fromFen("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1");
+    const auto engine = std::make_unique<Engine>(Features{});
+    CHECK(searchTo(*engine, 10, pos).result.score == Mate - 3);
+    CHECK(extraDepth(engine->table, pos, 10, 3) == 1);
 }
 
 // Over a minute under asan until later shortcuts make the search smaller.
