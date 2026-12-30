@@ -940,7 +940,7 @@ TEST_CASE("what each kind of node stores") {
 }
 
 TEST_CASE("in quiescence, a capture that gets exactly the score we already had is not stored") {
-    // h8d8 d5c4 d8c8 already wins the bishop. h8f8 c8f5 h5f5 comes to the same score.
+    // h8d8 d5c4 d8c8 already wins the bishop. h8h5 c8f5 h5f5 comes to the same score.
     const Position pos = fromFen("2b4R/8/8/3k4/8/8/8/7K w - - 1 12");
     const auto engine = std::make_unique<Engine>(OnlyTable);
     searchTo(*engine, 1, pos);
@@ -1825,6 +1825,12 @@ TEST_CASE("null move: the search after a pass has the window of this node") {
     });
     CAPTURE(c.value());
     CHECK(c.value().find("at most 0, ") != std::string::npos);
+    // At least 1 is enough too, but not for a window from 1 to 2. Then the pass fails, and Black's moves lose.
+    const Corridor d = searchCorridor(9, 0, [](Table& table, const Corridor& k) {
+        plant(table, k.passed, 1, 0, 100, Move{}, Bound::Lower);
+    });
+    CAPTURE(d.value());
+    CHECK(d.value().find("at least 900, ") != std::string::npos);
 }
 
 TEST_CASE("null move: the position after a pass is one half-move further") {
@@ -1918,6 +1924,7 @@ static Position workshop(int whiteFile, int blackFile, Color toMove) {
 struct Workshop {
     int rootDepth = 0;
     bool mainLine = false;    // look at Black's moves after d1e1, on the main line, and not at those after c1b1
+    int lastScore = 0;        // 24: what the root gets one depth earlier, from d1e1 d8e8 e1f1 e8f8. Needs rootDepth 5
     bool killer = false;      // h8f8 has just ended the sibling node after c1d1
     int score = 5000;         // what White gets after every move of Black
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
@@ -1949,6 +1956,10 @@ static std::string reductions(const Workshop& w) {
     add(workshop(4, 3, Black), 0, 0, 0, d8e8);
     add(workshop(4, 4, White), 0, 0, 0, makeMove(4, 3));
     add(workshop(3, 4, Black), 0, 0, 0, makeMove(60, 59));
+    if (w.lastScore != 0) {
+        add(workshop(5, 4, Black), 0, 0, 0, makeMove(60, 61));
+        add(workshop(5, 5, White), w.lastScore, w.lastScore, 0);
+    }
     // d1c1 d8c8, and then c1b1 leads to the other node. d8e8 always refutes d1c1.
     add(workshop(2, 3, Black), 0, -1, 0, makeMove(59, 58));
     add(workshop(2, 4, White), -5000, 0, 100);
@@ -2011,6 +2022,7 @@ static std::string reductions(const Workshop& w) {
         const std::atomic<bool> stop = false;
         const SearchResult result = engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
             if (info.depth < w.rootDepth) plantAll(info.depth == w.rootDepth - 1);
+            if (info.depth == w.rootDepth - 1) CHECK(info.score == w.lastScore);
         });
         CHECK(toText(result.best) == "d1e1");
         CHECK(result.score == 0);
@@ -2039,6 +2051,8 @@ TEST_CASE("late move reduction: which moves of a node get less depth, and how mu
     CHECK(reductions({.rootDepth = 17, .killer = true}) == "0 0 0 0 0 3 2 3 0 3 0 3 of 13, -5000");
     // On the main line it is one less for all. The moves are the same, but for d8c8, a killer, and d8e8 at the end.
     CHECK(reductions({.rootDepth = 12, .mainLine = true}) == "0 0 0 0 0 1 1 2 2 0 - of 11, 0");
+    // The window at the root is from -1 to 49, so d8e8 raises Black's alpha to beta - 1. It is still the main line.
+    CHECK(reductions({.rootDepth = 5, .mainLine = true, .lastScore = 24}) == "0 0 0 0 0 0 1 1 1 0 - of 4, 0");
     CHECK(reductions({.rootDepth = 12, .score = Mate - 20}) == "0 0 0 0 0 0 0 0 0 0 0 0 of 7, -30979");
     CHECK(reductions({.rootDepth = 12, .features = TableAndZeroWindow}) == "0 0 0 0 0 0 0 0 0 0 0 0 of 9, -5000");
 }
