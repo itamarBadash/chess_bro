@@ -668,7 +668,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 | [x] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
 | [x] 4.9 | A | 8 Reverse futility | `shortcuts.h` | Condition function at and either side of its limit | 4.3 | `Add reverse futility pruning` |
 | [x] 4.10 | B | 9 Null move | `shortcuts.h` | LLD 13, test 5, on the condition function; never twice in a row | 4.3 | `Add null move pruning` |
-| [ ] 4.11 | A | 10 Late move reduction | `shortcuts.h` | Reduced depth always between 1 and `depth - 1`, for every depth and move number | 4.5 | `Reduce late moves` |
+| [x] 4.11 | A | 10 Late move reduction | `shortcuts.h` | Reduced depth always between 1 and `depth - 1`, for every depth and move number | 4.5 | `Reduce late moves` |
 | [ ] 4.12 | B | 11 Late move pruning | `shortcuts.h` | Condition function; the first move is always searched | 4.5 | `Prune late quiet moves` |
 | [ ] 4.13 | A | 12 Futility | `shortcuts.h` | Condition function; never the first move | 4.3 | `Add futility pruning` |
 | [ ] 4.14 | B | 13 Exchange pruning | `shortcuts.h` | Condition function, quiet and noisy | 4.6b | `Prune losing exchanges` |
