@@ -24,4 +24,23 @@ constexpr int depthInCheck(int depth, int ply, int rootDepth) {
     return ply < 2 * rootDepth ? std::min(depth + 1, MaxPly - 1) : depth;
 }
 
+struct Window {
+    int alpha, beta;
+    bool operator==(const Window&) const = default;
+};
+constexpr Window FullWindow{-Infinite, Infinite};
+
+// Where the root's score is expected: close to the score of the depth before.
+constexpr Window firstWindow(int depth, int lastScore) {
+    if (depth < 5 || std::abs(lastScore) >= MateBound) return FullWindow;
+    return {lastScore - 25, lastScore + 25};
+}
+
+// The window to try after `score` missed this one: twice as wide, with only the missed side moved.
+constexpr Window widened(Window window, int score) {
+    const int width = 2 * (window.beta - window.alpha);
+    if (score <= window.alpha) return {std::max(window.beta - width, -Infinite), window.beta};
+    return {window.alpha, std::min(window.alpha + width, Infinite)};
+}
+
 }  // namespace cb

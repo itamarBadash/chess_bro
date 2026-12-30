@@ -62,7 +62,12 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     const int maxDepth = limits.depth > 0 ? std::min(limits.depth, MaxPly - 1) : MaxPly - 1;
     for (int depth = 1; depth <= maxDepth; ++depth) {
         rootDepth = depth;
-        const int score = search(root, depth, -Infinite, Infinite, 0);
+        Window window = features.shortcuts ? firstWindow(depth, result.score) : FullWindow;
+        int score = search(root, depth, window.alpha, window.beta, 0);
+        while (!stopped && (score <= window.alpha || score >= window.beta)) {
+            window = widened(window, score);
+            score = search(root, depth, window.alpha, window.beta, 0);
+        }
         if (stopped) break;  // discard this depth
         const Frame& frame = frames[0];
         rootBest = frame.line[0];

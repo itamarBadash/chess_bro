@@ -2,6 +2,7 @@
 
 #include "evaluate.h"
 #include "random_games.h"
+#include "shortcuts.h"
 
 #include <doctest/doctest.h>
 
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -1435,6 +1437,131 @@ TEST_CASE("the longest possible line has 128 half-moves") {
     CHECK(last.depth == MaxPly - 1);
     CHECK(last.selDepth == MaxPly);
     CHECK(last.line == game);
+}
+
+TEST_CASE("the root's depth is the depth that is being searched, not the last one") {
+    // Checks are possible here, and the limit on extensions depends on the root's depth.
+    for (const char* fen : {"4k2r/7p/R7/3r2K1/8/1R6/P6P/8 w - - 9 11", "1R6/5kR1/8/8/1R6/8/6p1/2KRr3 b - - 4 16",
+                            "7R/1b2k3/4R3/8/1q6/8/5K2/2R5 b - - 7 7", "B7/3k2R1/8/8/1r6/8/1R1nK3/8 b - - 2 11"}) {
+        CAPTURE(fen);
+        const SearchInfo one = searchTo(*std::make_unique<Engine>(Features{}), 1, fromFen(fen)).infos[0];
+        const SearchInfo first = searchTo(*std::make_unique<Engine>(Features{}), 2, fromFen(fen)).infos[0];
+        CHECK(first.nodes == one.nodes);
+        CHECK(first.selDepth == one.selDepth);
+    }
+}
+
+TEST_CASE("the first window at the root is 25 to each side of the last score, from depth 5") {
+    CHECK(firstWindow(4, 100) == FullWindow);
+    CHECK(firstWindow(5, 100) == Window{75, 125});
+    CHECK(firstWindow(MaxPly - 1, -10) == Window{-35, 15});
+    // Not around a mate score
+    CHECK(firstWindow(5, MateBound - 1) == Window{MateBound - 26, MateBound + 24});
+    CHECK(firstWindow(5, -(MateBound - 1)) == Window{-(MateBound + 24), -(MateBound - 26)});
+    for (const int score : {MateBound, Mate - 1, Mate}) {
+        CHECK(firstWindow(5, score) == FullWindow);
+        CHECK(firstWindow(5, -score) == FullWindow);
+    }
+}
+
+TEST_CASE("a window that was missed gets twice as wide, on the side that was missed") {
+    const Window first{75, 125};
+    CHECK(widened(first, 75) == Window{25, 125});
+    CHECK(widened(first, 125) == Window{75, 175});
+    CHECK(widened(first, -Mate) == Window{25, 125});
+    CHECK(widened(first, Mate) == Window{75, 175});
+    CHECK(widened(widened(first, 0), 0) == Window{-75, 125});
+    CHECK(widened(widened(first, 0), 200) == Window{25, 225});
+
+    // It never leaves the full window, and gets there from any score, whichever side is missed.
+    for (int score = -(MateBound - 1); score < MateBound; score += 97)
+        for (const int sides : {0, 1, 2}) {  // always low, always high, in turn
+            Window window = firstWindow(5, score);
+            int misses = 0;
+            for (; window != FullWindow && misses < 30; ++misses) {
+                const bool low = sides == 0 || (sides == 2 && misses % 2 == 0);
+                if (window.alpha == -Infinite && low) break;
+                if (window.beta == Infinite && !low) break;
+                const Window next = widened(window, low ? window.alpha : window.beta);
+                REQUIRE(next.alpha >= -Infinite);
+                REQUIRE(next.beta <= Infinite);
+                REQUIRE((low ? next.beta == window.beta : next.alpha == window.alpha));
+                REQUIRE((low ? next.alpha < window.alpha : next.beta > window.beta));
+                window = next;
+            }
+            REQUIRE(misses < 30);
+        }
+}
+
+// Searches with 20 node limits, from the end of depth - 1 to the end of `depth`. Each time the result must be the one of
+// the depth before. Returns what Table then knows about the root at `depth`, once each.
+static std::string whileSearching(const Position& root, int depth, Features features) {
+    const Outcome full = searchTo(*std::make_unique<Engine>(features), depth, root);
+    const SearchInfo before = full.infos[std::size_t(depth) - 2], end = full.infos[std::size_t(depth) - 1];
+    std::string found;
+    for (std::uint64_t nodes = before.nodes + 1; nodes <= end.nodes; nodes += (end.nodes - before.nodes) / 20 + 1) {
+        CAPTURE(nodes);
+        const auto engine = std::make_unique<Engine>(features);
+        Limits limits;
+        limits.nodes = nodes;
+        const Outcome outcome = searchWith(*engine, root, limits);
+        REQUIRE(int(outcome.infos.size()) == depth - 1);
+        CHECK(outcome.result.nodes == nodes);
+        CHECK(outcome.result.depth == depth - 1);
+        CHECK(outcome.result.best == before.line[0]);
+        CHECK(outcome.result.score == before.score);
+        const auto hit = engine->table.probe(root.key(), 0);
+        REQUIRE(hit.has_value());
+        if (hit->depth < depth) continue;
+        const std::string bound = hit->bound == Bound::Lower   ? "at least"
+                                  : hit->bound == Bound::Upper ? "at most"
+                                                               : "exactly";
+        if (found.find(bound) == std::string::npos) found += bound;
+    }
+    return found;
+}
+
+TEST_CASE("the root is searched again if its score is outside the window, and only the last search counts") {
+    // At depth 6, Black sees a pawn become a queen. At depth 5, the second one sees White's pawn do so.
+    const Position better = fromFen("8/2K5/8/1p2p3/8/8/6k1/8 b - - 0 20");
+    const Position worse = fromFen("8/7k/1P1pP3/8/2p5/6p1/1R4K1/8 b - - 0 19");
+    CHECK(whileSearching(better, 6, OnlyShortcuts) == "at least");
+    CHECK(whileSearching(worse, 5, OnlyShortcuts) == "at most");
+    CHECK(whileSearching(worse, 4, OnlyShortcuts) == "");
+    CHECK(whileSearching(better, 6, OnlyTable) == "");
+    CHECK(whileSearching(worse, 5, OnlyTable) == "");
+}
+
+TEST_CASE("a score exactly on the lower edge of the window is a miss, because it comes without a best move") {
+    // In all of these the score drops by exactly 25 at the last depth, or by 75, the lower edge after one miss.
+    const struct { const char* fen; int depth; } cases[] = {
+        {"8/8/1K1p1k2/1Pp5/5p2/4P1P1/3r4/8 w - - 1 8", 5},
+        {"8/5k1p/p7/8/P4K2/8/3r3P/8 w - - 3 17", 5},
+        {"8/8/2pp4/KP6/4P1R1/7r/6Pk/8 b - - 2 5", 5},
+        {"1K6/2r5/8/1p2p3/8/8/6k1/8 w - - 12 20", 7},
+    };
+    for (const auto& [fen, depth] : cases) {
+        CAPTURE(fen);
+        const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), depth, fromFen(fen));
+        for (const SearchInfo& info : outcome.infos) CHECK(!info.line.empty());
+        CHECK(isLegal(fromFen(fen), outcome.result.best));
+    }
+}
+
+TEST_CASE("a mate far outside the window gets its exact score") {
+    // The same scores as with the full window. Until depth 5 at least, the score is about a rook or a queen.
+    const struct { const char* fen; int depth, score; } cases[] = {
+        {"7k/8/8/4K3/8/8/8/R7 w - - 0 1", 5, Mate - 5},
+        {"k7/8/8/8/3K4/8/7Q/8 b - - 0 1", 8, -(Mate - 8)},
+    };
+    for (const auto& [fen, depth, score] : cases)
+        for (const Position& pos : {fromFen(fen), swapColors(fromFen(fen))}) {
+            CAPTURE(pos.toFen());
+            const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), depth, pos);
+            CHECK(outcome.result.score == score);
+            CHECK(std::abs(outcome.infos[3].score) < 2000);
+            CHECK(outcome.infos.back().line.size() == std::size_t(Mate - std::abs(score)));
+        }
 }
 
 // Over a minute in release until later shortcuts make the search smaller.
