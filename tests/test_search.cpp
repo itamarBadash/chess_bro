@@ -794,8 +794,9 @@ struct Narrow {
 // after d1c1 with g8 or g7, and `real` after d1c1 h8h7. That last node is searched when the first two are known, so its
 // window goes from 50 to `others`, normally one point. Then `plant` can put something there.
 static Narrow searchNarrow(int depth, int real, const std::function<void(Table&, const Position&)>& plant = {},
-                           int halfmove = 0, int others = 51) {
+                           int halfmove = 0, int others = 51, Features features = OnlyTable) {
     Narrow n;
+    n.engine = std::make_unique<Engine>(features);
     n.root = fromFen("7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - " + std::to_string(halfmove) + " 90");
     n.node = after(n.root, {D1c1, H8h7});
     Table& table = n.engine->table;
@@ -1564,7 +1565,64 @@ TEST_CASE("a mate far outside the window gets its exact score") {
         }
 }
 
-// Over a minute in release until later shortcuts make the search smaller.
+TEST_CASE("shortcuts are for nodes off the main line, not in check, with no mate score in the window") {
+    CHECK(allowsShortcuts(false, 50, 51));
+    CHECK(!allowsShortcuts(false, 50, 52));
+    CHECK(!allowsShortcuts(false, -Infinite, Infinite));
+    CHECK(!allowsShortcuts(true, 50, 51));
+    CHECK(allowsShortcuts(false, MateBound - 2, MateBound - 1));
+    CHECK(!allowsShortcuts(false, MateBound - 1, MateBound));
+    CHECK(allowsShortcuts(false, -(MateBound - 1), -(MateBound - 2)));
+    CHECK(!allowsShortcuts(false, -MateBound, -(MateBound - 1)));
+}
+
+TEST_CASE("reverse futility: far ahead means 80 for each depth left, up to depth 6") {
+    for (const int beta : {-300, 0, 51})
+        for (int depth = 1; depth <= 6; ++depth) {
+            CAPTURE(beta);
+            CAPTURE(depth);
+            CHECK(!farAhead(depth, beta + 80 * depth - 1, beta));
+            CHECK(farAhead(depth, beta + 80 * depth, beta));
+            CHECK(farAhead(depth, beta + 80 * depth + 1, beta));
+        }
+    CHECK(!farAhead(7, 5000, 0));
+}
+
+TEST_CASE("reverse futility ends a node that is far ahead, but not on the main line, and not with shortcuts off") {
+    // The node has depth 1 and beta 51. Searching it finds -500 for White, so d1c1 is best only if the node is cut.
+    auto best = [](int eval, int others, Features features) {
+        return bestOf(searchNarrow(3, -500, [&](Table& table, const Position& node) {
+            table.store(node.key(), 2, Move{}, MateBound - 1, eval, 0, Bound::Upper);
+        }, 0, others, features));
+    };
+    CHECK(best(51 + 79, 51, OnlyShortcuts) == "d1e1 50");
+    CHECK(best(51 + 80, 51, OnlyShortcuts) == "d1c1 51");
+    CHECK(best(5000, 51, OnlyTable) == "d1e1 50");
+    CHECK(best(5000, 52, OnlyShortcuts) == "d1e1 50");  // the window is two points wide
+}
+
+TEST_CASE("reverse futility returns the evaluation, and stores nothing") {
+    // White has d1e1 and d1c1. For the last depth, Black is made far ahead after d1c1 h8g8 and both answers to it.
+    // h8g7 would lead back to the main line, so Table makes h8g8 the first answer to d1c1.
+    const Position root = fromFen("7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - 0 1");
+    const Position answered = after(root, {D1c1, H8g8});
+    const Position left = after(answered, {C1b1}), back = after(answered, {makeMove(2, 3)});
+    const auto engine = std::make_unique<Engine>(Features{});
+    Limits limits;
+    limits.depth = 4;
+    const std::atomic<bool> stop = false;
+    engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth != 3) return;
+        REQUIRE(info.line[0] == D1e1);
+        plantMove(engine->table, after(root, {D1c1}), H8g8);
+        engine->table.store(left.key(), 0, Move{}, MateBound - 1, 200, 0, Bound::Upper);
+        engine->table.store(back.key(), 0, Move{}, MateBound - 1, 300, 0, Bound::Upper);
+    });
+    CHECK(text(engine->table.probe(answered.key(), 0)).find(" at most -200, ") != std::string::npos);
+    for (const Position& pos : {left, back}) CHECK(engine->table.probe(pos.key(), 0)->score == MateBound - 1);
+}
+
+// Over a minute under asan until later shortcuts make the search smaller.
 TEST_CASE("with everything on, 1,000 positions from random games give only legal moves" *
           doctest::test_suite("slow")) {
     const auto engine = std::make_unique<Engine>(Features{});

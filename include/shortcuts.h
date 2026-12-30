@@ -18,11 +18,22 @@ inline void updateHistory(std::int16_t& value, int bonus) {
     value = std::int16_t(value + bonus - value * std::abs(bonus) / HistoryLimit);
 }
 
-// The depth in check. A line can only get about twice as long as the root's depth, so a series of checks ends. Table has
-// no room for a depth above MaxPly - 1.
+// The depth in check. A line can only get about twice as long as the root's depth, so a series of checks ends. Table
+// has no room for a depth above MaxPly - 1.
 constexpr int depthInCheck(int depth, int ply, int rootDepth) {
     return ply < 2 * rootDepth ? std::min(depth + 1, MaxPly - 1) : depth;
 }
+
+constexpr bool isMate(int score) { return std::abs(score) >= MateBound; }
+
+// May this node use the shortcuts that can miss something? Only the main line, and so the root, has a window wider than
+// one point.
+constexpr bool allowsShortcuts(bool inCheck, int alpha, int beta) {
+    return !inCheck && beta - alpha == 1 && !isMate(alpha) && !isMate(beta);
+}
+
+// Reverse futility: so far ahead that the opponent will hardly catch up in the depth that is left.
+constexpr bool farAhead(int depth, int eval, int beta) { return depth <= 6 && eval - 80 * depth >= beta; }
 
 struct Window {
     int alpha, beta;
@@ -32,7 +43,7 @@ constexpr Window FullWindow{-Infinite, Infinite};
 
 // Where the root's score is expected: close to the score of the depth before.
 constexpr Window firstWindow(int depth, int lastScore) {
-    if (depth < 5 || std::abs(lastScore) >= MateBound) return FullWindow;
+    if (depth < 5 || isMate(lastScore)) return FullWindow;
     return {lastScore - 25, lastScore + 25};
 }
 

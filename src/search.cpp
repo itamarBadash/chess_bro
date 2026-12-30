@@ -160,6 +160,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     const auto hit = probe(pos, ply);
     if (hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
     const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
+    const bool shortcuts = features.shortcuts && allowsShortcuts(inCheck, alpha, beta);
+    if (shortcuts && farAhead(depth, eval, beta)) return eval;
     const int oldAlpha = alpha;
 
     MoveList moves;
