@@ -2003,6 +2003,7 @@ struct Workshop {
     bool killer = false;      // h8f8 has just ended the sibling node after c1d1
     int score = 5000;         // what White gets after every move of Black
     int eval = -1;            // of the node after c1b1, for Black, where alpha is -1
+    bool noMove = false;      // Table has no move for that node, which costs it one half-move from depth 4 on
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
     int betterDepth = 0;
     Features features = {};
@@ -2040,7 +2041,7 @@ static std::string reductions(const Workshop& w) {
     add(workshop(2, 3, Black), 0, -1, 0, makeMove(59, 58));
     add(workshop(2, 4, White), -5000, 0, 100);
     add(parent, 0, -1, 0, w.killer ? makeMove(2, 3) : makeMove(2, 1));
-    add(node, -5000, w.eval, 0, makeMove(58, 57));
+    add(node, -5000, w.eval, 0, w.noMove ? Move{} : makeMove(58, 57));
     if (w.killer) {
         add(sibling, 0, -1, 0, h8f8);
         add(after(sibling, {h8f8}), -5000, 0, 100);
@@ -2184,6 +2185,15 @@ static std::string skipped(Workshop w) {
         if (reductions(w).find(", 5000") == std::string::npos) found += std::string(move) + " ";
     }
     return found;
+}
+
+TEST_CASE("internal reduction: the moves see the reduced depth") {
+    // The node has 4 left, and so 3. The four good captures come first now, so c8b8 can be skipped too.
+    CHECK(skipped({.rootDepth = 9, .noMove = true}) == "h8g8 h8h7 ");  // h8h7 is skipped with up to 3
+    CHECK(skipped({.rootDepth = 9, .eval = -1 - 120 - 3 * 90, .noMove = true}) ==
+          "c8b8 c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 h8h7 ");
+    // It has 9 left, and so 8. The quiet moves are number 5 to 11, and get from 2.25 to 2.97 less.
+    CHECK(reductions({.rootDepth = 14, .noMove = true}) == "0 0 0 0 0 2 2 2 2 2 2 2 of 8, -5000");
 }
 
 TEST_CASE("late move pruning: which moves of a node are skipped") {
