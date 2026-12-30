@@ -185,7 +185,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         const bool quiet = !isNoisy(pos, m);
-        if (shortcuts && quiet && tooLate(depth, quiets.size, best)) continue;  // losing captures may still come
+        if (shortcuts && quiet && (tooLate(depth, quiets.size, best) || tooFarBehind(depth, eval, alpha, best)))
+            continue;  // losing captures may still come
         Position next = pos;
         if (!next.play(m)) continue;
         frames[ply].current = m;

@@ -73,6 +73,11 @@ constexpr bool tooLate(int depth, int quietsSearched, int best) {
     return depth <= 5 && quietsSearched >= 4 + depth * depth && !isMate(best);
 }
 
+// Futility: so far behind that a quiet move will hardly catch up in the depth that is left. `best` is as in tooLate.
+constexpr bool tooFarBehind(int depth, int eval, int alpha, int best) {
+    return depth <= 6 && eval + 120 + 90 * depth <= alpha && !isMate(best);
+}
+
 struct Window {
     int alpha, beta;
     bool operator==(const Window&) const = default;

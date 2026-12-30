@@ -1926,6 +1926,7 @@ struct Workshop {
     int lastScore = 0;        // 24: what the root gets one depth earlier, from d1e1 d8e8 e1f1 e8f8. Needs rootDepth 5
     bool killer = false;      // h8f8 has just ended the sibling node after c1d1
     int score = 5000;         // what White gets after every move of Black
+    int eval = -1;            // of the node after c1b1, for Black, where alpha is -1
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
     int betterDepth = 0;
     Features features = {};
@@ -1963,7 +1964,7 @@ static std::string reductions(const Workshop& w) {
     add(workshop(2, 3, Black), 0, -1, 0, makeMove(59, 58));
     add(workshop(2, 4, White), -5000, 0, 100);
     add(parent, 0, -1, 0, w.killer ? makeMove(2, 3) : makeMove(2, 1));
-    add(node, -5000, -1, 0, makeMove(58, 57));
+    add(node, -5000, w.eval, 0, makeMove(58, 57));
     if (w.killer) {
         add(sibling, 0, -1, 0, h8f8);
         add(after(sibling, {h8f8}), -5000, 0, 100);
@@ -2094,34 +2095,104 @@ TEST_CASE("late move pruning: from quiet move 4 + depth * depth on, up to depth 
     CHECK(!tooLate(6, 200, 40));
 }
 
+// Which of Black's moves are skipped, in the order they are tried. Each move is made the only good one in turn. If the
+// node does not find it, it was skipped. Black has 7 quiet moves. h8h7 is a capture that loses the rook.
+static std::string skipped(Workshop w) {
+    std::string found;
+    for (const char* move : {"c8b8", "g7h6", "f5d4", "f5h4", "f5h6", "c8d8", "f5d6", "h8d8", "h8e8", "h8f8", "h8g8",
+                             "h8h7"}) {
+        w.better = move;
+        w.betterDepth = 100;
+        if (reductions(w).find(", 5000") == std::string::npos) found += std::string(move) + " ";
+    }
+    return found;
+}
+
 TEST_CASE("late move pruning: which moves of a node are skipped") {
-    // Each move is made the only good one in turn. If the node does not find it, it was skipped.
-    auto skipped = [](Workshop w) {
-        std::string found;
-        for (const char* move : {"c8b8", "g7h6", "f5d4", "f5h4", "f5h6", "c8d8", "f5d6", "h8d8", "h8e8", "h8f8", "h8g8",
-                                 "h8h7"}) {
-            w.better = move;
-            w.betterDepth = 100;
-            if (reductions(w).find(", 5000") == std::string::npos) found += std::string(move) + " ";
-        }
-        return found;
-    };
-    // Black has 7 quiet moves. With 1 left, 5 of them are searched, and h8h7, which loses the rook, after them.
+    // With 1 left, 5 quiet moves are searched, and h8h7 after them.
     CHECK(skipped({.rootDepth = 5}) == "h8f8 h8g8 ");
     CHECK(skipped({.rootDepth = 6}) == "");  // 2 left, enough for 8
     CHECK(skipped({.rootDepth = 5, .score = Mate - 20}) == "");
     CHECK(skipped({.rootDepth = 4, .features = TableAndZeroWindow}) == "");
 }
 
-TEST_CASE("late move pruning: not on the main line") {
-    const auto engine = std::make_unique<Engine>(Features{});
-    searchTo(*engine, 1, Position::start());
+TEST_CASE("futility: far behind means 120, and 90 for each depth left, up to depth 6, and not if a mate is near") {
+    for (const int alpha : {-300, 0, 51})
+        for (int depth = 1; depth <= 6; ++depth) {
+            CAPTURE(alpha);
+            CAPTURE(depth);
+            const int limit = alpha - 120 - 90 * depth;
+            CHECK(tooFarBehind(depth, limit - 1, alpha, alpha - 1));
+            CHECK(tooFarBehind(depth, limit, alpha, alpha - 1));
+            CHECK(!tooFarBehind(depth, limit + 1, alpha, alpha - 1));
+            CHECK(!tooFarBehind(depth, limit, alpha, -Infinite));  // nothing was searched yet
+            CHECK(!tooFarBehind(depth, limit, alpha, -MateBound));
+            CHECK(tooFarBehind(depth, limit, alpha, -(MateBound - 1)));
+        }
+    CHECK(!tooFarBehind(7, -5000, 0, -100));
+}
+
+TEST_CASE("futility: which moves of a node are skipped") {
+    // alpha is -1. c8b8 is quiet too, but it is the first move.
+    const std::string allQuiet = "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 ";
+    CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90}) == allQuiet);
+    CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90 + 1}) == "");
+    // Skipped moves do not count for late move pruning, and those that it skips stay skipped.
+    CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90}) == allQuiet);
+    CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90 + 1}) == "h8f8 h8g8 ");
+    CHECK(skipped({.rootDepth = 6, .killer = true, .eval = -2000}) == allQuiet);  // h8f8 is a killer
+    CHECK(skipped({.rootDepth = 6, .score = Mate - 20, .eval = -2000}) == "");
+    CHECK(skipped({.rootDepth = 5, .eval = -2000, .features = TableAndZeroWindow}) == "");
+}
+
+// Are all moves of this node searched? Then Table has every position after them.
+static bool allSearched(Table& table, const Position& pos) {
     MoveList moves;
-    generateLegal(Position::start(), moves);
-    for (int i = 0; i < moves.size; ++i) {
-        CAPTURE(toText(moves.moves[i]));
-        CHECK(engine->table.probe(after(Position::start(), {moves.moves[i]}).key(), 1).has_value());
+    generateLegal(pos, moves);
+    for (int i = 0; i < moves.size; ++i)
+        if (!table.probe(after(pos, {moves.moves[i]}).key(), 0)) return false;
+    return true;
+}
+
+TEST_CASE("late move pruning and futility: not on the main line") {
+    // In the second position, e4d5 wins the queen, and White is far behind before it.
+    for (const Position& root : {Position::start(), fromFen("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1")}) {
+        CAPTURE(root.toFen());
+        const auto engine = std::make_unique<Engine>(Features{});
+        searchTo(*engine, 1, root);
+        CHECK(allSearched(engine->table, root));
     }
+}
+
+TEST_CASE("late move pruning and futility: not if alpha and beta are mate scores") {
+    // d1d8 is mate. After any other move and any answer, White has 1 left, and looks for a mate that is as fast. No
+    // other move comes near, and there are more than 5 quiet ones.
+    const Position root = fromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");
+    const auto engine = std::make_unique<Engine>(Features{});
+    Limits limits;
+    limits.depth = 3;
+    const std::atomic<bool> stop = false;
+    engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+        CHECK(info.score == Mate - 1);
+        if (info.depth == 2) engine->table.clear();
+    });
+    int nodes = 0;
+    MoveList moves;
+    generateLegal(root, moves);
+    for (int i = 0; i < moves.size; ++i) {
+        const Position other = after(root, {moves.moves[i]});
+        MoveList answers;
+        generateLegal(other, answers);
+        for (int j = 0; j < answers.size; ++j) {
+            const Position node = after(other, {answers.moves[j]});
+            const auto hit = engine->table.probe(node.key(), 0);
+            if (!hit || hit->depth != 1) continue;
+            CAPTURE(node.toFen());
+            CHECK(allSearched(engine->table, node));
+            ++nodes;
+        }
+    }
+    CHECK(nodes >= 10);
 }
 
 TEST_CASE("late move pruning: not in check") {
