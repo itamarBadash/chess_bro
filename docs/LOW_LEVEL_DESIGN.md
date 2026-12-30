@@ -777,7 +777,7 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 | 4 | **History** | Prefer quiet moves that worked elsewhere | See below |
 | 5 | **Exchange evaluation** (SEE) | Work out who wins a series of captures on one square | Losing captures go last. Quiescence skips captures with SEE below 0, on the main line too, but not when in check |
 | 6 | **Check extension** | Look one further when in check | `depth + 1` in check, while `ply < 2 * root depth`, but never above `MaxPly - 1`, the most Table can hold. Applies at every node, main line included and whatever the scores, and before the test for quiescence |
-| 7 | **Aspiration window** | Guess the score is near the last one | From depth 5, window ±25. On a miss, double the width and move only the failing side |
+| 7 | **Aspiration window** | Guess the score is near the last one | From depth 5, window ±25. On a miss, double the width and move only the failing side. The width is the whole window: 50, then 100. If the last score is a mate, use the full window |
 | 8 | **Reverse futility** | Already far ahead, so stop | `depth <= 6` and `eval - 80 * depth >= beta`: return `eval` |
 | 9 | **Null move** | If passing the turn still wins, stop | `depth >= 3`, `eval >= beta`, the last move was not a pass, and we have a piece besides pawns and king. Search at `depth - 4 - depth / 4`. If `>= beta`, return it, or `beta` if it is a mate score |
 | 10 | **Late move reduction** | Search later moves less deeply | See below |
