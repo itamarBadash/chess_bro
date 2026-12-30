@@ -24,3 +24,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-30 | 7eb0c20 | aa0c0ef | 0..5 | 746 | +65.0 ± 19.3 | pass | 3678481 | Row 11: Late move pruning. Mistakes: new 123, old 141 of 300. Bench depth is 10 from here on |
 | 2026-12-30 | ea884f5 | ba308c9 | 0..5 | 1922 | +24.1 ± 11.8 | pass | 4316383 | Row 12: Futility. Mistakes: new 118, old 123 of 300 |
 | 2026-12-30 | 983b519 | 1fecb15 | 0..5 | 2138 | +21.5 ± 11.1 | pass | 3558782 | Row 13: Exchange pruning. Mistakes: new 116, old 118 of 300 |
+| 2026-12-30 | d5b60a6 | 7ebc85b | 0..5 | 3648 | +12.6 ± 8.1 | pass | 4361492 | Row 14: Internal reduction. Mistakes: new 116, old 116 of 300. Paused once at 2,282 games |
