@@ -67,6 +67,12 @@ inline int depthAfterQuiet(int depth, int moveNumber, bool mainLine, bool killer
     return std::clamp(depth - 1 - less, 1, depth - 1);
 }
 
+// Internal reduction: Table has no best move for this node (`known`), so it is not worth all its depth. This holds on
+// the main line too, where beta can be open.
+constexpr bool bestUnknown(int depth, Move known, bool inCheck, int alpha, int beta) {
+    return depth >= 4 && known == Move{} && !inCheck && !isMate(alpha) && (!isMate(beta) || beta == Infinite);
+}
+
 // Late move pruning: after this many quiet moves, the other quiet ones are hardly worth a look. `best` is a mate score
 // too while nothing was searched, so the first move is never skipped, and a side that gets mated tries everything.
 constexpr bool tooLate(int depth, int quietsSearched, int best) {

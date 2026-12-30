@@ -1709,7 +1709,7 @@ static Corridor searchCorridor(int depth, int eval, const std::function<void(Tab
         }
         plant(table, at(2, 3, Black), 0, -1, 0, makeMove(59, 58));  // after d1c1. The answer d8c8 comes first
         plant(table, at(2, 4, White), -900, 0, 100);                // the other answer always refutes d1c1
-        plant(table, c.parent, 0, 0, 0);
+        plant(table, c.parent, 0, 0, 0, C1b1);  // with a move, so that it keeps all its depth
         plant(table, c.node, -900, eval, 0, Move{}, Bound::Upper);
         c.planted = text(table.probe(c.node.key(), 0));
         more(table, c);
@@ -1843,6 +1843,82 @@ TEST_CASE("null move: the position after a pass is one half-move further") {
     });
     CAPTURE(c.value());
     CHECK(c.value().find("at most -900, ") != std::string::npos);
+}
+
+TEST_CASE("internal reduction: from depth 4, without a best move, not in check, and not if a mate is near") {
+    for (const int beta : {51, 90, Infinite}) {  // off the main line, on it, and with no upper end
+        CAPTURE(beta);
+        CHECK(!bestUnknown(3, Move{}, false, 50, beta));
+        for (const int depth : {4, 5, 40}) {
+            CAPTURE(depth);
+            CHECK(bestUnknown(depth, Move{}, false, 50, beta));
+            CHECK(!bestUnknown(depth, D1e1, false, 50, beta));
+            CHECK(!bestUnknown(depth, Move{}, true, 50, beta));
+        }
+    }
+    CHECK(bestUnknown(4, Move{}, false, -(MateBound - 1), MateBound - 1));
+    CHECK(!bestUnknown(4, Move{}, false, -(MateBound - 1), MateBound));
+    CHECK(!bestUnknown(4, Move{}, false, -MateBound, MateBound - 1));
+    CHECK(!bestUnknown(4, Move{}, false, -Infinite, Infinite));
+}
+
+TEST_CASE("internal reduction: off the main line, a node whose entry has no move gets one less") {
+    // A pass is not tried, as the node is behind. Table shows the depth that was really searched.
+    auto depthOf = [](int depth, Move known, Features features) {
+        const Corridor c = searchCorridor(depth, -1, [&](Table& table, const Corridor& k) {
+            plant(table, k.node, -900, -1, 0, known, Bound::Upper);
+        }, features);
+        return c.engine->table.probe(c.node.key(), 0)->depth;
+    };
+    for (int depth = 1; depth <= 9; ++depth) {
+        CAPTURE(depth);
+        CHECK(depthOf(depth, Move{}, {}) == (depth >= 4 ? depth - 1 : depth));
+        CHECK(depthOf(depth, makeMove(58, 57), {}) == depth);
+        CHECK(depthOf(depth, Move{}, TableAndZeroWindow) == depth);
+    }
+}
+
+// The depth of the root and of the node after the best move, if Table has nothing before the last search, or only an
+// entry with the move `known` for that node.
+static std::string mainLineDepths(const char* fen, int depth, std::optional<Move> known = {}, Features features = {}) {
+    const Position root = fromFen(fen);
+    const auto engine = std::make_unique<Engine>(features);
+    Limits limits;
+    limits.depth = depth;
+    const std::atomic<bool> stop = false;
+    const Move best = engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth != depth - 1) return;
+        engine->table.clear();
+        if (known) plantMove(engine->table, after(root, {info.line[0]}), *known);
+    }).best;
+    const auto depthOf = [&](const Position& pos) { return engine->table.probe(pos.key(), 0)->depth; };
+    return std::to_string(depthOf(root)) + " " + std::to_string(depthOf(after(root, {best})));
+}
+
+TEST_CASE("internal reduction: on the main line too, but not the root, not in check, and not if a mate is near") {
+    const char* const quiet = "7k/8/8/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - 0 1";
+    CHECK(mainLineDepths(quiet, 5) == "5 3");
+    CHECK(mainLineDepths(quiet, 6) == "6 4");
+    CHECK(mainLineDepths(quiet, 6, Move{}) == "6 4");
+    CHECK(mainLineDepths(quiet, 6, H8g8) == "6 5");
+    CHECK(mainLineDepths(quiet, 6, {}, TableAndZeroWindow) == "6 5");
+    CHECK(mainLineDepths("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 6) == "6 5");  // mate in 2
+    // h1h8 is check and wins the rook. The node after it gets one more for the check, and keeps it.
+    CHECK(mainLineDepths("r3k3/8/8/8/8/8/8/1K5R w - - 0 1", 6) == "6 6");
+}
+
+TEST_CASE("internal reduction: the tests before the moves see the full depth") {
+    // An entry with 3 left does not settle a node with 4 left. The search finds that every move loses 900.
+    const Corridor hit = searchCorridor(4, -1, [](Table& table, const Corridor& k) {
+        plant(table, k.node, 900, -1, 3);
+    });
+    CHECK(hit.value().find("at least 900, ") != std::string::npos);
+    // With 4 left, 80 * 4 is far ahead. The pass fails, so the moves are searched.
+    for (const int eval : {80 * 4 - 1, 80 * 4}) {
+        CAPTURE(eval);
+        const Corridor c = searchCorridor(4, eval, [](Table&, const Corridor&) {});
+        CHECK((c.value().find("at least 900, ") != std::string::npos) == (eval < 80 * 4));
+    }
 }
 
 TEST_CASE("late move reduction: not in check, and not if a mate is near") {

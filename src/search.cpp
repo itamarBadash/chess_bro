@@ -170,13 +170,16 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (stopped) return 0;
         if (score >= beta) return isMate(score) ? beta : score;  // no real line proves this mate
     }
+    const Move known = hit ? hit->move : Move{};
+    if (features.shortcuts && ply > 0 && bestUnknown(depth, known, inCheck, alpha, beta)) --depth;
+
     const int oldAlpha = alpha;
     const bool mainLine = beta - alpha > 1;
 
     MoveList moves;
     generate(pos, Gen::All, moves);
     int scores[256];
-    const Move first = ply == 0 && rootBest != Move{} ? rootBest : hit ? hit->move : Move{};
+    const Move first = ply == 0 && rootBest != Move{} ? rootBest : known;
     const Move(&killers)[2] = frames[ply].killers;
     scoreMoves(pos, moves, first, killers, history, scores);
     MoveList quiets;  // searched so far
