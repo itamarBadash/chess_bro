@@ -814,7 +814,19 @@ All moves are generated and scored together. Generating them in steps is faster,
 
 **Continuation history.** `int16_t cont[12][64][12][64]`: previous piece and target, then this piece and target, about 1.2 MB per thread. One table, used for the move 1 ply back and the move 2 plies back. Updated, halved, cleared and limited like history, and added to it for the move order. The late move reduction still uses `history` alone. Skipped where that earlier move was a pass or lies before the root. Quiescence does not use it. A promotion counts as the pawn that moved.
 
-**Singular extension.** When `ply > 0`, `depth >= 8`, the Table move has stored depth of at least `depth - 3`, its bound is `Lower` or `Exact`, and its score `s` is not a mate: search this node without that move at `(depth - 1) / 2` with a zero window just below `t = s - 2 * depth`. Below `t`: extend the Table move by 1. Otherwise, if `t >= beta`: return `t`. The inner search neither uses Table cutoffs nor stores. Total extensions follow the limit in rule 6. It also applies on the main line, except returning `t`.
+**Singular extension.** When `ply > 0`, `depth >= 8`, the Table move has stored depth of at least `depth - 3`, its bound is `Lower` or `Exact`, and its score `s` is not a mate: search this node without that move at `(depth - 1) / 2` with a zero window just below `t = s - 2 * depth`. Below `t`: extend the Table move by 1. Otherwise, if `t >= beta`: return `t`. Total extensions follow the limit in rule 6. The extension also applies on the main line and in check. Returning `t` is a shortcut, so the general conditions above hold for it.
+
+This comes after rows 8, 9 and 14, and before the moves are scored. `depth` here includes the check extension. The inner search is `search` at the same ply with one more argument, the move to leave out. It differs from a normal search in this:
+
+- It does not extend for check again, because `depth` already has that.
+- It neither uses Table cutoffs nor stores. It still takes the evaluation from Table.
+- Rows 8 and 9 do not apply at this node: they say that the position is good, not that another move is. They do apply below it.
+- It does not look for a singular move at this node. It may below it.
+- The move left out counts nowhere: not in the move number, nor among the quiet moves.
+- With no other legal move it returns its `alpha`, so an only move is always singular. It must not return a mate or a draw.
+- Killers and histories learn from it as usual.
+
+It uses the same frame, so its best line must be cleared before the outer search goes on. Otherwise a node where no move beats `alpha` would store a move from it.
 
 **Tests**
 
