@@ -16,3 +16,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-29 | 0e18070 | 97fe53a | 0..5 | 968 | +55.8 ± 18.2 | pass | 7635248 | Row 3: Killers. Mistakes: new 199, old 207 of 300 |
 | 2026-12-29 | ddf1648 | 7a9ab2a | 0..5 | 2416 | +19.9 ± 10.6 | pass | 7157137 | Row 4: History. Mistakes: new 192, old 199 of 300. Paused after 1,028 games, from 19:28 to 20:23, while the laptop was unplugged; about 40 seconds were played on battery |
 | 2026-12-29 | 2f38a3f | 7ff8cc9 | 0..5 | 4618 | +12.9 ± 8.3 | pass | 6127296 | Row 5: Exchange evaluation. Mistakes: new 194, old 192 of 300. Paused after 694 games, from 21:55 to 22:34, while the laptop was unplugged |
+| 2026-12-30 | 60e5ade | 0b909c4 | 0..5 | 1658 | +29.8 ± 13.2 | pass | 8629627 | Row 6: Check extension. Mistakes: new 177, old 194 of 300. The laptop ran at about half its usual speed at the start |
