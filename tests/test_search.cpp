@@ -1351,7 +1351,7 @@ TEST_CASE("quiescence skips captures that lose material, but not in check, and n
     CHECK(quiescenceAfter(quiet, c1d1, OnlyShortcuts) == "0000, exactly " + eval + ", eval " + eval + ", depth 0");
     CHECK(quiescenceAfter(quiet, c1d1, Features{}).starts_with("0000, exactly " + eval));
     // The move from Table is searched anyway: it was the best one in an earlier search.
-    CHECK(quiescenceAfter(quiet, c1d1, OnlyShortcuts, f7e5).starts_with("f7e5, exactly "));
+    CHECK(quiescenceAfter(quiet, c1d1, OnlyShortcuts, f7e5) == quiescenceAfter(quiet, c1d1, OnlyTable));
 
     // The same capture, now as an answer to the check from e5.
     const char* const check = "3r4/5n2/5k2/8/3PP3/2P5/8/3K4 w - - 0 1";
@@ -2041,16 +2041,17 @@ static std::string reductions(const Workshop& w) {
 
 TEST_CASE("late move reduction: which moves of a node get less depth, and how much") {
     // Black's moves: g7h6, f5d4, f5h4, f5h6, h8h7 (all captures), f5d6, h8d8, h8e8, h8f8, h8g8, c8b8, c8d8.
-    // Tried in this order: c8b8 from Table, 4 good captures, c8d8 which has some history, the rook and knight moves,
-    // and h8h7. With 9 left, the sixth move gets 0.8 + ln 9 * ln 6 / 2.3 = 2.51 less, and the eleventh 3.09.
-    CHECK(reductions({.rootDepth = 14}) == "0 0 0 0 0 2 2 2 2 3 0 2 of 9, -5000");
-    CHECK(reductions({.rootDepth = 15}) == "0 0 0 0 0 2 2 2 3 3 0 2 of 10, -5000");
+    // Tried in this order: c8b8 from Table, 4 good captures, c8d8 which has some history, h8g8, the other rook and
+    // knight moves, and h8h7. h8g8 is skipped with little depth left, because it loses the rook, so its history got
+    // less bad. With 9 left, the sixth move gets 0.8 + ln 9 * ln 6 / 2.3 = 2.51 less, and the eleventh 3.09.
+    CHECK(reductions({.rootDepth = 14}) == "0 0 0 0 0 2 2 2 3 2 0 2 of 9, -5000");
+    CHECK(reductions({.rootDepth = 15}) == "0 0 0 0 0 2 2 3 3 2 0 2 of 10, -5000");
     // As a killer, h8f8 is the sixth move, and gets one less.
     CHECK(reductions({.rootDepth = 12, .killer = true}) == "0 0 0 0 0 2 2 2 1 2 0 2 of 8, -5000");
     // It ends the sibling node at every depth. In a longer search its history gets above 8192, for one less again.
     CHECK(reductions({.rootDepth = 17, .killer = true}) == "0 0 0 0 0 3 2 3 0 3 0 3 of 13, -5000");
     // On the main line it is one less for all. The moves are the same, but for d8c8, a killer, and d8e8 at the end.
-    CHECK(reductions({.rootDepth = 12, .mainLine = true}) == "0 0 0 0 0 1 1 2 2 0 - of 11, 0");
+    CHECK(reductions({.rootDepth = 12, .mainLine = true}) == "0 0 0 0 0 1 2 2 1 0 - of 11, 0");
     // The window at the root is from -1 to 49, so d8e8 raises Black's alpha to beta - 1. It is still the main line.
     CHECK(reductions({.rootDepth = 5, .mainLine = true, .lastScore = 24}) == "0 0 0 0 0 0 1 1 1 0 - of 4, 0");
     CHECK(reductions({.rootDepth = 12, .score = Mate - 20}) == "0 0 0 0 0 0 0 0 0 0 0 0 of 7, -30979");
@@ -2077,7 +2078,7 @@ TEST_CASE("late move reduction: a move that is better with less depth is searche
     // Then it is as bad as the others. On the main line, that is known before the window is opened for it.
     CHECK(reductions({.rootDepth = 12, .better = "h8g8", .betterDepth = 4}) == "0 0 0 0 0 2 2 2 2 - 0 2 of 7, -5000");
     CHECK(reductions({.rootDepth = 12, .mainLine = true, .better = "h8g8", .betterDepth = 8}) ==
-          "0 0 0 0 0 1 1 2 - 0 - of 11, 0");
+          "0 0 0 0 0 1 2 2 - 0 - of 11, 0");
 }
 
 TEST_CASE("late move pruning: from quiet move 4 + depth * depth on, up to depth 5, and not if a mate is near") {
@@ -2096,7 +2097,8 @@ TEST_CASE("late move pruning: from quiet move 4 + depth * depth on, up to depth 
 }
 
 // Which of Black's moves are skipped, in the order they are tried. Each move is made the only good one in turn. If the
-// node does not find it, it was skipped. Black has 7 quiet moves. h8h7 is a capture that loses the rook.
+// node does not find it, it was skipped. Black has 7 quiet moves. h8g8 loses the rook, and h8h7 is a capture that wins
+// a bishop for it. Exchange pruning skips h8g8 with up to 6 left, and h8h7 with up to 3.
 static std::string skipped(Workshop w) {
     std::string found;
     for (const char* move : {"c8b8", "g7h6", "f5d4", "f5h4", "f5h6", "c8d8", "f5d6", "h8d8", "h8e8", "h8f8", "h8g8",
@@ -2109,9 +2111,9 @@ static std::string skipped(Workshop w) {
 }
 
 TEST_CASE("late move pruning: which moves of a node are skipped") {
-    // With 1 left, 5 quiet moves are searched, and h8h7 after them.
-    CHECK(skipped({.rootDepth = 5}) == "h8f8 h8g8 ");
-    CHECK(skipped({.rootDepth = 6}) == "");  // 2 left, enough for 8
+    // With 1 left, 5 quiet moves are searched, so not h8f8.
+    CHECK(skipped({.rootDepth = 5}) == "h8f8 h8g8 h8h7 ");
+    CHECK(skipped({.rootDepth = 6}) == "h8g8 h8h7 ");  // 2 left, enough for 8
     CHECK(skipped({.rootDepth = 5, .score = Mate - 20}) == "");
     CHECK(skipped({.rootDepth = 4, .features = TableAndZeroWindow}) == "");
 }
@@ -2134,12 +2136,14 @@ TEST_CASE("futility: far behind means 120, and 90 for each depth left, up to dep
 
 TEST_CASE("futility: which moves of a node are skipped") {
     // alpha is -1. c8b8 is quiet too, but it is the first move.
-    const std::string allQuiet = "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 ";
+    const std::string allQuiet = "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 h8h7 ";  // and h8h7, for losing too much
     CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90}) == allQuiet);
-    CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90 + 1}) == "");
+    CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90 + 1}) == "h8g8 h8h7 ");
     // Skipped moves do not count for late move pruning, and those that it skips stay skipped.
     CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90}) == allQuiet);
-    CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90 + 1}) == "h8f8 h8g8 ");
+    CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90 + 1}) == "h8f8 h8g8 h8h7 ");
+    // With 4 left, h8h7 does not lose too much. It comes after the skipped moves, and is still searched.
+    CHECK(skipped({.rootDepth = 9, .eval = -1 - 120 - 4 * 90}) == "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 ");
     CHECK(skipped({.rootDepth = 6, .killer = true, .eval = -2000}) == allQuiet);  // h8f8 is a killer
     CHECK(skipped({.rootDepth = 6, .score = Mate - 20, .eval = -2000}) == "");
     CHECK(skipped({.rootDepth = 5, .eval = -2000, .features = TableAndZeroWindow}) == "");
@@ -2154,7 +2158,7 @@ static bool allSearched(Table& table, const Position& pos) {
     return true;
 }
 
-TEST_CASE("late move pruning and futility: not on the main line") {
+TEST_CASE("late move pruning, futility and exchange pruning: not on the main line") {
     // In the second position, e4d5 wins the queen, and White is far behind before it.
     for (const Position& root : {Position::start(), fromFen("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1")}) {
         CAPTURE(root.toFen());
@@ -2164,7 +2168,91 @@ TEST_CASE("late move pruning and futility: not on the main line") {
     }
 }
 
-TEST_CASE("late move pruning and futility: not if alpha and beta are mate scores") {
+TEST_CASE("exchange pruning: more depth allows a bigger loss, and captures may lose more than quiet moves") {
+    const int quiet[] = {-50, -100, -150, -200, -250, -300}, noisy[] = {-20, -80, -180, -320, -500, -720};
+    for (int depth = 1; depth <= 6; ++depth) {
+        CAPTURE(depth);
+        CHECK(exchangeLimit(depth, true) == quiet[depth - 1]);
+        CHECK(exchangeLimit(depth, false) == noisy[depth - 1]);
+    }
+}
+
+TEST_CASE("exchange pruning: which moves are skipped at which depth") {
+    // The exchange values are worked out by hand. They are always whole hundreds.
+    const struct { const char* fen; std::string move; bool quiet; int value, skippedTo; } cases[] = {
+        {"7k/8/3p4/8/4P3/8/8/K7 w - - 0 1", "e4e5", true, -100, 1},      // exactly the limit at depth 2
+        {"7k/8/3p4/8/3P4/5N2/8/K7 w - - 0 1", "f3e5", true, -200, 3},    // exactly the limit at depth 4
+        {"7k/8/3p4/8/8/5N2/8/K7 w - - 0 1", "f3e5", true, -300, 5},      // exactly the limit at depth 6
+        {"7k/8/3p4/8/8/8/8/K3R3 w - - 0 1", "e1e5", true, -500, 6},
+        {"7k/8/3p4/8/8/8/8/K3R3 w - - 0 1", "e1e4", true, 0, 0},
+        {"7r/1P6/8/8/8/8/8/K6k w - - 0 1", "b7b8q", false, -100, 2},
+        {"7k/8/3p4/4p3/8/5N2/8/K7 w - - 0 1", "f3e5", false, -200, 3},
+        {"7k/8/3p4/4p3/8/8/8/K3R3 w - - 0 1", "e1e5", false, -400, 4},
+        {"7k/8/3b4/4p3/8/5N2/8/K3Q3 w - - 0 1", "e1e5", false, -500, 4},  // exactly the limit at depth 5
+        {"7k/8/3p4/4n3/8/8/8/K3Q3 w - - 0 1", "e1e5", false, -600, 5},
+        {"7k/8/3p4/4p3/8/8/8/K3Q3 w - - 0 1", "e1e5", false, -800, 6},
+        {"7k/8/2p5/3p4/4P3/8/8/K7 w - - 0 1", "e4d5", false, 0, 0},
+    };
+    for (const auto& [fen, move, quiet, value, skippedTo] : cases) {
+        const Position pos = fromFen(fen);
+        CAPTURE(fen);
+        CAPTURE(move);
+        MoveList moves;
+        generateLegal(pos, moves);
+        const Move m = *std::find_if(moves.moves, moves.moves + moves.size,
+                                     [&](Move other) { return toText(other) == move; });
+        REQUIRE(toText(m) == move);
+        REQUIRE(isNoisy(pos, m) != quiet);
+        REQUIRE(seeAtLeast(pos, m, value));
+        REQUIRE(!seeAtLeast(pos, m, value + 1));
+        for (int depth = 1; depth <= 8; ++depth) {
+            CAPTURE(depth);
+            CHECK(losesTooMuch(pos, m, quiet, depth, 40) == (depth <= skippedTo));
+            CHECK(losesTooMuch(pos, m, quiet, depth, -(MateBound - 1)) == (depth <= skippedTo));
+            CHECK(!losesTooMuch(pos, m, quiet, depth, -Infinite));  // nothing was searched yet
+            CHECK(!losesTooMuch(pos, m, quiet, depth, -MateBound));
+        }
+    }
+}
+
+TEST_CASE("exchange pruning: any move that is generated can be tested, and legal king moves are never skipped") {
+    int castlings = 0, enPassants = 0, promotions = 0, illegal = 0;
+    playRandomGames([&](const Position& pos, Move, const Position&) {
+        MoveList moves;
+        generate(pos, Gen::All, moves);
+        for (int i = 0; i < moves.size; ++i) {
+            const Move m = moves.moves[i];
+            const bool tooMuch = losesTooMuch(pos, m, !isNoisy(pos, m), 1, 0);
+            castlings += m.kind() == Castling;
+            enPassants += m.kind() == EnPassant;
+            promotions += m.kind() == Promotion;
+            const bool legal = Position(pos).play(m);
+            illegal += !legal;
+            if (legal && tooMuch && typeOf(pos.pieceOn(m.from())) == King)
+                FAIL_CHECK(pos.toFen(), " ", toText(m), " is skipped");
+        }
+    });
+    for (const int seen : {castlings, enPassants, promotions, illegal}) CHECK(seen > 10);
+}
+
+TEST_CASE("exchange pruning: which moves of a node are skipped") {
+    // h8g8 is quiet and loses 500, h8h7 is a capture and loses 200. All others are safe.
+    CHECK(skipped({.rootDepth = 8}) == "h8g8 h8h7 ");  // 3 left
+    CHECK(skipped({.rootDepth = 9}) == "h8g8 ");       // 4 left
+    CHECK(skipped({.rootDepth = 11}) == "h8g8 ");      // 6 left
+    CHECK(skipped({.rootDepth = 12}) == "");           // 7 left
+    // A skipped move has no number, and does not change the score. h8g8 shows 3 because nothing touched its entry.
+    CHECK(reductions({.rootDepth = 9}) == "0 0 0 0 0 2 1 2 2 3 0 1 of 4, -5000");
+    CHECK(skipped({.rootDepth = 6, .score = Mate - 20}) == "");
+    CHECK(skipped({.rootDepth = 5, .features = TableAndZeroWindow}) == "");
+}
+
+TEST_CASE("exchange pruning: not on the main line") {
+    // Black has 4 left, and the root's window is from -25 to 25. h8g8 loses the rook. It is searched with one less.
+    CHECK(reductions({.rootDepth = 5, .mainLine = true}) == "0 0 0 0 0 0 1 1 1 0 - of 4, 0");
+}
+
+TEST_CASE("late move pruning, futility and exchange pruning: not if alpha and beta are mate scores") {
     // d1d8 is mate. After any other move and any answer, White has 1 left, and looks for a mate that is as fast. No
     // other move comes near, and there are more than 5 quiet ones.
     const Position root = fromFen("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1");
@@ -2195,7 +2283,7 @@ TEST_CASE("late move pruning and futility: not if alpha and beta are mate scores
     CHECK(nodes >= 10);
 }
 
-TEST_CASE("late move pruning: not in check") {
+TEST_CASE("late move pruning and exchange pruning: not in check") {
     // The main line is g1h1 g8h8 h1g1 h8g8, a repetition: 0. After g1f1 g8h8, the check a1a8 has 9 answers, all quiet.
     // It leaves Black with 2 half-moves, the extension included. Without a check, only 8 would be searched.
     const Move g1h1 = makeMove(6, 7), g8h8 = makeMove(62, 63), h1g1 = makeMove(7, 6), h8g8 = makeMove(63, 62);

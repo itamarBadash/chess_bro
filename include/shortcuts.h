@@ -1,6 +1,6 @@
 #pragma once
 
-#include "position.h"
+#include "moveorder.h"
 
 #include <algorithm>
 #include <array>
@@ -76,6 +76,13 @@ constexpr bool tooLate(int depth, int quietsSearched, int best) {
 // Futility: so far behind that a quiet move will hardly catch up in the depth that is left. `best` is as in tooLate.
 constexpr bool tooFarBehind(int depth, int eval, int alpha, int best) {
     return depth <= 6 && eval + 120 + 90 * depth <= alpha && !isMate(best);
+}
+
+// Exchange pruning: the worst result of the captures after a move that is still worth a look, for this much depth.
+constexpr int exchangeLimit(int depth, bool quiet) { return quiet ? -50 * depth : -20 * depth * depth; }
+// `best` is as in tooLate. `m` may still turn out to be illegal.
+inline bool losesTooMuch(const Position& pos, Move m, bool quiet, int depth, int best) {
+    return depth <= 6 && !isMate(best) && !seeAtLeast(pos, m, exchangeLimit(depth, quiet));
 }
 
 struct Window {
