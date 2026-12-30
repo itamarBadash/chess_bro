@@ -1535,22 +1535,6 @@ TEST_CASE("the root is searched again if its score is outside the window, and on
     CHECK(whileSearching(worse, 5, OnlyTable) == "");
 }
 
-TEST_CASE("a score exactly on the lower edge of the window is a miss, because it comes without a best move") {
-    // In all of these the score drops by exactly 25 at the last depth, or by 75, the lower edge after one miss.
-    const struct { const char* fen; int depth; } cases[] = {
-        {"8/8/1K1p1k2/1Pp5/5p2/4P1P1/3r4/8 w - - 1 8", 5},
-        {"8/5k1p/p7/8/P4K2/8/3r3P/8 w - - 3 17", 5},
-        {"8/8/2pp4/KP6/4P1R1/7r/6Pk/8 b - - 2 5", 5},
-        {"1K6/2r5/8/1p2p3/8/8/6k1/8 w - - 12 20", 7},
-    };
-    for (const auto& [fen, depth] : cases) {
-        CAPTURE(fen);
-        const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), depth, fromFen(fen));
-        for (const SearchInfo& info : outcome.infos) CHECK(!info.line.empty());
-        CHECK(isLegal(fromFen(fen), outcome.result.best));
-    }
-}
-
 TEST_CASE("a mate far outside the window gets its exact score") {
     // The same scores as with the full window. Until depth 6, the score is only about the pieces.
     const struct { const char* fen; int score; } cases[] = {
@@ -1737,6 +1721,26 @@ static Corridor searchCorridor(int depth, int eval, const std::function<void(Tab
     CHECK(toText(result.best) == "d1e1");
     CHECK(result.score == 0);
     return c;
+}
+
+TEST_CASE("a score exactly on the lower edge of the window is a miss, because it comes without a best move") {
+    // Only the kings can move, and the fifth half-move reaches the 50-move draw: 0. Until then the score is what Table
+    // says, so 0 is the lower edge of the first window, or of the one after one miss, or after two.
+    const Position root = fromFen("3k4/p1p1p1p1/P1P1P1P1/8/8/p1p1p1p1/P1P1P1P1/3K4 w - - 95 90");
+    for (const int score : {25, 75, 175}) {
+        CAPTURE(score);
+        const auto engine = std::make_unique<Engine>(Features{});
+        for (int white = 0; white < 8; ++white)
+            for (int black = 0; black < 8; ++black)
+                for (const Color toMove : {White, Black})
+                    plant(engine->table, corridor(white, black, toMove, false), MateBound - 1,
+                          toMove == White ? score : -score, 0, {}, Bound::Upper);
+        const Outcome outcome = searchTo(*engine, 5, root);
+        CHECK(outcome.infos[3].score == score);
+        CHECK(outcome.infos[4].score == 0);
+        CHECK(!outcome.infos[4].line.empty());
+        CHECK(isLegal(root, outcome.result.best));
+    }
 }
 
 TEST_CASE("null move: a node that still wins after a pass ends there, and stores nothing") {
