@@ -1555,7 +1555,7 @@ TEST_CASE("a mate far outside the window gets its exact score") {
     // The same scores as with the full window. Until depth 6, the score is only about the pieces.
     const struct { const char* fen; int score; } cases[] = {
         {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", Mate - 5},
-        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", -(Mate - 6)},
+        {"8/8/8/8/3RR1K1/8/8/5k2 b - - 0 1", -(Mate - 6)},
     };
     for (const auto& [fen, score] : cases) {
         CAPTURE(fen);
@@ -1577,16 +1577,29 @@ TEST_CASE("shortcuts are for nodes off the main line, not in check, with no mate
     CHECK(!allowsShortcuts(false, -MateBound, -(MateBound - 1)));
 }
 
-TEST_CASE("reverse futility: far ahead means 80 for each depth left, up to depth 6") {
+TEST_CASE("improving: our evaluation is above the one before, or that one is not known") {
+    for (const int before : {-300, 0, 51}) {
+        CAPTURE(before);
+        CHECK(!isImproving(before - 1, before));
+        CHECK(!isImproving(before, before));
+        CHECK(isImproving(before + 1, before));
+    }
+    for (const int eval : {-5000, 0, 5000}) CHECK(isImproving(eval, NoScore));
+}
+
+TEST_CASE("reverse futility: far ahead means 80 for each depth left, or one less if improving, up to depth 6") {
     for (const int beta : {-300, 0, 51})
-        for (int depth = 1; depth <= 6; ++depth) {
-            CAPTURE(beta);
-            CAPTURE(depth);
-            CHECK(!farAhead(depth, beta + 80 * depth - 1, beta));
-            CHECK(farAhead(depth, beta + 80 * depth, beta));
-            CHECK(farAhead(depth, beta + 80 * depth + 1, beta));
-        }
-    CHECK(!farAhead(7, 5000, 0));
+        for (int depth = 1; depth <= 6; ++depth)
+            for (const bool improving : {false, true}) {
+                CAPTURE(beta);
+                CAPTURE(depth);
+                CAPTURE(improving);
+                const int limit = beta + 80 * (improving ? depth - 1 : depth);
+                CHECK(!farAhead(depth, limit - 1, beta, improving));
+                CHECK(farAhead(depth, limit, beta, improving));
+                CHECK(farAhead(depth, limit + 1, beta, improving));
+            }
+    for (const bool improving : {false, true}) CHECK(!farAhead(7, 5000, 0, improving));
 }
 
 TEST_CASE("reverse futility ends a node that is far ahead, but not on the main line, and not with shortcuts off") {
@@ -1596,8 +1609,9 @@ TEST_CASE("reverse futility ends a node that is far ahead, but not on the main l
             table.store(node.key(), 2, Move{}, MateBound - 1, eval, 0, Bound::Upper);
         }, 0, others, features));
     };
-    CHECK(best(51 + 79, 51, OnlyShortcuts) == "d1e1 50");
-    CHECK(best(51 + 80, 51, OnlyShortcuts) == "d1c1 51");
+    // White is improving, so an evaluation of beta is enough.
+    CHECK(best(50, 51, OnlyShortcuts) == "d1e1 50");
+    CHECK(best(51, 51, OnlyShortcuts) == "d1c1 51");
     CHECK(best(5000, 51, OnlyTable) == "d1e1 50");
     CHECK(best(5000, 52, OnlyShortcuts) == "d1e1 50");  // the window is two points wide
 }
@@ -1913,11 +1927,73 @@ TEST_CASE("internal reduction: the tests before the moves see the full depth") {
         plant(table, k.node, 900, -1, 3);
     });
     CHECK(hit.value().find("at least 900, ") != std::string::npos);
-    // With 4 left, 80 * 4 is far ahead. The pass fails, so the moves are searched.
-    for (const int eval : {80 * 4 - 1, 80 * 4}) {
+    // With 4 left, 80 * 3 is far ahead, as Black is improving. The pass fails, so the moves are searched.
+    for (const int eval : {80 * 3 - 1, 80 * 3}) {
         CAPTURE(eval);
         const Corridor c = searchCorridor(4, eval, [](Table&, const Corridor&) {});
-        CHECK((c.value().find("at least 900, ") != std::string::npos) == (eval < 80 * 4));
+        CHECK((c.value().find("at least 900, ") != std::string::npos) == (eval < 80 * 3));
+    }
+}
+
+// Did row 8 end this node of the corridor at the last depth? Then Table still has what was planted, with no depth.
+static bool endedEarly(const Corridor& c, const Position& pos) {
+    return c.engine->table.probe(pos.key(), 0)->depth == 0;
+}
+
+TEST_CASE("improving: reverse futility uses our evaluation from two half-moves before") {
+    // `node` has 3 left, and beta is 0. So it needs 160 if Black is improving since d1c1, and 240 if not. If it is not
+    // cut, a pass is tried and fails.
+    auto cut = [](int before, int eval) {
+        const Corridor c = searchCorridor(3, eval, [&](Table& table, const Corridor&) {
+            plant(table, corridor(2, 3, Black), 0, before, 0, makeMove(59, 58));
+        });
+        CHECK((c.value().find("at least 900, ") != std::string::npos) != endedEarly(c, c.node));
+        return endedEarly(c, c.node);
+    };
+    CHECK(cut(159, 160));   // it was worse
+    CHECK(!cut(160, 160));  // it was equal
+    CHECK(!cut(161, 160));  // it was better
+    CHECK(!cut(100, 159));
+    CHECK(!cut(300, 239));
+    CHECK(cut(300, 240));
+}
+
+TEST_CASE("improving: the first two half-moves have no evaluation before") {
+    // After d1c1, Black has 3 left and beta is 0.
+    for (const int eval : {159, 160}) {
+        CAPTURE(eval);
+        const Position first = corridor(2, 3, Black);
+        const Corridor c = searchCorridor(1, -1, [&](Table& table, const Corridor&) {
+            plant(table, first, 0, eval, 0, makeMove(59, 58));
+        });
+        CHECK(endedEarly(c, first) == (eval == 160));
+    }
+    // After d8c8, White has 3 left and beta is 1. The one before is that of the root.
+    for (const int before : {160, 161}) {
+        CAPTURE(before);
+        const Corridor c = searchCorridor(2, -1, [&](Table& table, const Corridor& k) {
+            plant(table, corridor(3, 3, White), 0, before, 0, D1e1);
+            plant(table, k.parent, 0, 161, 0, C1b1);
+        });
+        CHECK(endedEarly(c, c.parent) == (before == 160));
+    }
+}
+
+TEST_CASE("improving: after a pass, our evaluation from before it is used") {
+    // `node` has 8 left. After the pass White has 2, and after b1a1 Black has 1 and an evaluation of 50. That is enough
+    // if it was less before the pass. Then the pass gives 50. If not, all of Black's moves lose. Before that, c1d1 is
+    // searched, where Black's evaluation is 5000, and c8b8 wins.
+    for (const int before : {49, 50}) {
+        CAPTURE(before);
+        const Corridor c = searchCorridor(8, before, [](Table& table, const Corridor& k) {
+            plant(table, k.parent, 0, 0, 0, makeMove(2, 3));
+            plant(table, corridor(3, 2, Black), 0, 5000, 0, makeMove(58, 57));
+            plant(table, corridor(3, 1, White), -900, 0, 100);
+            plant(table, k.passed, 0, -1, 0, makeMove(1, 0));
+            plant(table, corridor(0, 2, Black), 0, 50, 0);
+        });
+        CAPTURE(c.value());
+        CHECK(c.value().find(before == 49 ? "at most -50, " : "at least 900, ") != std::string::npos);
     }
 }
 
@@ -2002,6 +2078,7 @@ struct Workshop {
     int lastScore = 0;        // 24: what the root gets one depth earlier, from d1e1 d8e8 e1f1 e8f8. Needs rootDepth 5
     bool killer = false;      // h8f8 has just ended the sibling node after c1d1
     int score = 5000;         // what White gets after every move of Black
+    int before = -2;          // Black's evaluation after d1c1. With -1 after c1b1, Black is improving
     int eval = -1;            // of the node after c1b1, for Black, where alpha is -1
     bool noMove = false;      // Table has no move for that node, which costs it one half-move from depth 4 on
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
@@ -2029,7 +2106,7 @@ static std::string reductions(const Workshop& w) {
         if (keys.insert(pos.key()).second) planted.push_back({pos, score, eval, depth, m});  // the first one counts
     };
     // The main line: d1e1 d8e8 e1d1 e8d8, a repetition
-    add(root, 0, 0, 0, D1e1);
+    add(root, 0, -2, 0, D1e1);  // White is improving after d1c1 d8c8 too, so c1b1 is not late
     add(workshop(4, 3, Black), 0, 0, 0, d8e8);
     add(workshop(4, 4, White), 0, 0, 0, makeMove(4, 3));
     add(workshop(3, 4, Black), 0, 0, 0, makeMove(60, 59));
@@ -2038,7 +2115,7 @@ static std::string reductions(const Workshop& w) {
         add(workshop(5, 5, White), w.lastScore, w.lastScore, 0);
     }
     // d1c1 d8c8, and then c1b1 leads to the other node. d8e8 always refutes d1c1.
-    add(workshop(2, 3, Black), 0, -1, 0, makeMove(59, 58));
+    add(workshop(2, 3, Black), 0, w.before, 0, makeMove(59, 58));
     add(workshop(2, 4, White), -5000, 0, 100);
     add(parent, 0, -1, 0, w.killer ? makeMove(2, 3) : makeMove(2, 1));
     add(node, -5000, w.eval, 0, w.noMove ? Move{} : makeMove(58, 57));
@@ -2158,19 +2235,22 @@ TEST_CASE("late move reduction: a move that is better with less depth is searche
           "0 0 0 0 0 1 2 2 - 0 - of 11, 0");
 }
 
-TEST_CASE("late move pruning: from quiet move 4 + depth * depth on, up to depth 5, and not if a mate is near") {
-    const int searched[] = {5, 8, 13, 20, 29};  // quiet moves, at depth 1 to 5
-    for (int depth = 1; depth <= 5; ++depth) {
-        CAPTURE(depth);
-        const int most = searched[depth - 1];
-        CHECK(!tooLate(depth, most - 1, 40));
-        CHECK(tooLate(depth, most, 40));
-        CHECK(tooLate(depth, most + 1, 40));
-        CHECK(!tooLate(depth, 200, -Infinite));  // nothing was searched yet
-        CHECK(!tooLate(depth, 200, -MateBound));
-        CHECK(tooLate(depth, 200, -(MateBound - 1)));
+TEST_CASE("late move pruning: after 4 + depth * depth quiet moves, or half if not improving, up to depth 5") {
+    const int searched[2][5] = {{2, 4, 6, 10, 14}, {5, 8, 13, 20, 29}};  // not improving, improving, at depth 1 to 5
+    for (const bool improving : {false, true}) {
+        CAPTURE(improving);
+        for (int depth = 1; depth <= 5; ++depth) {
+            CAPTURE(depth);
+            const int most = searched[improving][depth - 1];
+            CHECK(!tooLate(depth, most - 1, 40, improving));
+            CHECK(tooLate(depth, most, 40, improving));
+            CHECK(tooLate(depth, most + 1, 40, improving));
+            CHECK(!tooLate(depth, 200, -Infinite, improving));  // nothing was searched yet
+            CHECK(!tooLate(depth, 200, -MateBound, improving));  // a mate is near
+            CHECK(tooLate(depth, 200, -(MateBound - 1), improving));
+        }
+        CHECK(!tooLate(6, 200, 40, improving));
     }
-    CHECK(!tooLate(6, 200, 40));
 }
 
 // Which of Black's moves are skipped, in the order they are tried. Each move is made the only good one in turn. If the
@@ -2204,6 +2284,16 @@ TEST_CASE("late move pruning: which moves of a node are skipped") {
     CHECK(skipped({.rootDepth = 4, .features = TableAndZeroWindow}) == "");
 }
 
+TEST_CASE("improving: late move pruning skips more if our evaluation did not go up") {
+    // With 1 left, 2 quiet moves are searched and not 5: c8b8 and h8d8. With 2 left, 4 and not 8: c8d8 and f5d6 too.
+    // Black's evaluation is -1. h8g8 and h8h7 lose too much.
+    for (const int before : {-1, 0}) {
+        CAPTURE(before);
+        CHECK(skipped({.rootDepth = 5, .before = before}) == "c8d8 f5d6 h8e8 h8f8 h8g8 h8h7 ");
+        CHECK(skipped({.rootDepth = 6, .before = before}) == "h8e8 h8f8 h8g8 h8h7 ");
+    }
+}
+
 TEST_CASE("futility: far behind means 120, and 90 for each depth left, up to depth 6, and not if a mate is near") {
     for (const int alpha : {-300, 0, 51})
         for (int depth = 1; depth <= 6; ++depth) {
@@ -2221,13 +2311,13 @@ TEST_CASE("futility: far behind means 120, and 90 for each depth left, up to dep
 }
 
 TEST_CASE("futility: which moves of a node are skipped") {
-    // alpha is -1. c8b8 is quiet too, but it is the first move.
+    // alpha is -1. c8b8 is quiet too, but it is the first move. At the limits, Black is improving by 1.
     const std::string allQuiet = "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 h8h7 ";  // and h8h7, for losing too much
     CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90}) == allQuiet);
-    CHECK(skipped({.rootDepth = 6, .eval = -1 - 120 - 2 * 90 + 1}) == "h8g8 h8h7 ");
+    CHECK(skipped({.rootDepth = 6, .before = -301, .eval = -1 - 120 - 2 * 90 + 1}) == "h8g8 h8h7 ");
     // Skipped moves do not count for late move pruning, and those that it skips stay skipped.
     CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90}) == allQuiet);
-    CHECK(skipped({.rootDepth = 5, .eval = -1 - 120 - 90 + 1}) == "h8f8 h8g8 h8h7 ");
+    CHECK(skipped({.rootDepth = 5, .before = -211, .eval = -1 - 120 - 90 + 1}) == "h8f8 h8g8 h8h7 ");
     // With 4 left, h8h7 does not lose too much. It comes after the skipped moves, and is still searched.
     CHECK(skipped({.rootDepth = 9, .eval = -1 - 120 - 4 * 90}) == "c8d8 f5d6 h8d8 h8e8 h8f8 h8g8 ");
     CHECK(skipped({.rootDepth = 6, .killer = true, .eval = -2000}) == allQuiet);  // h8f8 is a killer
@@ -2369,60 +2459,117 @@ TEST_CASE("late move pruning, futility and exchange pruning: not if alpha and be
     CHECK(nodes >= 10);
 }
 
-TEST_CASE("late move pruning and exchange pruning: not in check") {
-    // The main line is g1h1 g8h8 h1g1 h8g8, a repetition: 0. After g1f1 g8h8, the check a1a8 has 9 answers, all quiet.
-    // It leaves Black with 2 half-moves, the extension included. Without a check, only 8 would be searched.
-    const Move g1h1 = makeMove(6, 7), g8h8 = makeMove(62, 63), h1g1 = makeMove(7, 6), h8g8 = makeMove(63, 62);
-    const Move g1f1 = makeMove(6, 5), a1a8 = makeMove(0, 56);
-    const Position root = fromFen("6k1/4b1pp/5n2/1q6/8/1brr4/8/R5K1 w - - 0 1");
-    const Position other = after(root, {g1f1}), parent = after(other, {g8h8}), node = after(parent, {a1a8});
-    const Position line[] = {root, after(root, {g1h1}), after(root, {g1h1, g8h8}), after(root, {g1h1, g8h8, h1g1})};
-    auto childrenOf = [](const Position& pos) {
-        MoveList moves;
-        generateLegal(pos, moves);
-        std::vector<Position> children;
-        for (int i = 0; i < moves.size; ++i) children.push_back(after(pos, {moves.moves[i]}));
-        return children;
-    };
-    const std::vector<Position> answers = childrenOf(node);
-    REQUIRE(isLegal(parent, a1a8));
-    REQUIRE(answers.size() == 9);
+// The kings step sideways and back: g1h1 g8h8 h1g1 h8g8, a repetition, is the main line and scores 0. The other line is
+// `first`, `reply` and `second`, to a node where every move of Black loses 5000, but only a search can tell. Table
+// settles all other moves. They are bad for the side that plays them, but after `first` another reply is good.
+struct OpenLine {
+    int rootDepth;
+    Move first, reply, second;
+    int before = -1, eval = -1;  // Black's evaluation after `first`, and in the node
+    Position root = fromFen("6k1/4b1pp/5n2/1q6/8/1brr4/8/R5K1 w - - 0 1");
+    Position afterFirst = after(root, {first}), parent = after(afterFirst, {reply}), node = after(parent, {second});
+};
+constexpr Move G1f1 = makeMove(6, 5), G8h8 = makeMove(62, 63), A1a8 = makeMove(0, 56);
 
-    const auto engine = std::make_unique<Engine>(Features{});
+static std::vector<Position> childrenOf(const Position& pos) {
+    MoveList moves;
+    generateLegal(pos, moves);
+    std::vector<Position> children;
+    for (int i = 0; i < moves.size; ++i) children.push_back(after(pos, {moves.moves[i]}));
+    return children;
+}
+
+static std::unique_ptr<Engine> searchLine(const OpenLine& w, const std::function<void(Table&)>& more = {}) {
+    REQUIRE(isLegal(w.root, w.first));
+    REQUIRE(isLegal(w.afterFirst, w.reply));
+    REQUIRE(isLegal(w.parent, w.second));
+    auto engine = std::make_unique<Engine>(Features{});
     Table& table = engine->table;
     auto plantAll = [&] {
         table.clear();
-        const Move moves[] = {g1h1, g8h8, h1g1, h8g8};
-        for (int i = 0; i < 4; ++i) plant(table, line[i], 0, 0, 0, moves[i]);
-        plant(table, other, 0, -1, 0, g8h8);
-        plant(table, parent, 0, 0, 0, a1a8);
-        plant(table, node, 0, NoScore, 0);
-        // Table settles everything else. Black's answers to the check lose, but only a search can tell.
-        auto settle = [&](const Position& pos, int score) {
-            if (!table.probe(pos.key(), 0)) plant(table, pos, score, score, 100);
-        };
-        for (const Position& answer : answers) {
-            plant(table, answer, 5000, -5000, 0);
-            for (const Position& pos : childrenOf(answer)) settle(pos, -5000);
+        Position pos = w.root;
+        std::vector<Position> line;
+        for (const Move m : {makeMove(6, 7), G8h8, makeMove(7, 6), makeMove(63, 62)}) {
+            line.push_back(pos);
+            plant(table, pos, 0, 0, 0, m);
+            pos.play(m);
         }
-        for (const Position& pos : childrenOf(other)) settle(pos, -5000);  // refutes g1f1
-        for (const Position& pos : line)
-            for (const Position& child : childrenOf(pos)) settle(child, 5000);
-        for (const Position& child : childrenOf(parent)) settle(child, 5000);
+        plant(table, w.afterFirst, 0, w.afterFirst.inCheck() ? NoScore : w.before, 0, w.reply);
+        plant(table, w.parent, 0, 0, 0, w.second);
+        plant(table, w.node, 0, w.node.inCheck() ? NoScore : w.eval, 0);
+        if (more) more(table);
+        auto settle = [&](const Position& other, int score) {
+            if (!table.probe(other.key(), 0)) plant(table, other, score, score, 100);
+        };
+        for (const Position& answer : childrenOf(w.node)) {
+            plant(table, answer, 5000, -5000, 0);
+            for (const Position& other : childrenOf(answer)) settle(other, -5000);
+        }
+        for (const Position& other : childrenOf(w.afterFirst)) settle(other, -5000);  // refutes `first`
+        for (const Position& before : line)
+            for (const Position& child : childrenOf(before)) settle(child, 5000);
+        for (const Position& child : childrenOf(w.parent)) settle(child, 5000);
     };
     plantAll();
     Limits limits;
-    limits.depth = 5;  // g1f1 is a late move, and gets one less
+    limits.depth = w.rootDepth;
     const std::atomic<bool> stop = false;
-    const SearchResult result = engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
-        if (info.depth < 5) plantAll();
+    const SearchResult result = engine->searcher.run(w.root, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth < w.rootDepth) plantAll();
     });
     CHECK(toText(result.best) == "g1h1");
     CHECK(result.score == 0);
-    CHECK(table.probe(node.key(), 0)->depth == 2);
+    return engine;
+}
+
+TEST_CASE("late move pruning and exchange pruning: not in check") {
+    // After g1f1 g8h8, the check a1a8 has 9 answers, all quiet. It leaves Black with 2 half-moves, the extension
+    // included. Without a check, only 8 would be searched.
+    const OpenLine w{.rootDepth = 5, .first = G1f1, .reply = G8h8, .second = A1a8};  // g1f1 gets one less
+    const std::vector<Position> answers = childrenOf(w.node);
+    REQUIRE(answers.size() == 9);
+    const auto engine = searchLine(w);
+    CHECK(engine->table.probe(w.node.key(), 0)->depth == 2);
     for (const Position& answer : answers) {
         CAPTURE(answer.toFen());
-        CHECK(table.probe(answer.key(), 0)->depth >= 1);
+        CHECK(engine->table.probe(answer.key(), 0)->depth >= 1);
+    }
+}
+
+TEST_CASE("improving: after a check there is no evaluation before, whatever other lines had there") {
+    // a1a8 is check, and after f6e8 a8a2 Black has 2 left. An evaluation of 80 is enough if Black is improving. After
+    // the root moves tried before it, Black's evaluation at that place is 5000, and reverse futility ends the node.
+    for (const int eval : {79, 80}) {
+        CAPTURE(eval);
+        const OpenLine w{.rootDepth = 5, .first = A1a8, .reply = makeMove(45, 60), .second = makeMove(56, 8),
+                         .eval = eval};
+        REQUIRE(w.afterFirst.inCheck());
+        const auto engine = searchLine(w, [&](Table& table) {
+            for (const Position& other : childrenOf(w.root))
+                if (!table.probe(other.key(), 0)) plant(table, other, 0, 5000, 0);
+        });
+        const std::string value = text(engine->table.probe(w.parent.key(), 0));
+        CAPTURE(value);
+        CHECK(value.find(eval == 80 ? "at most -80, " : "at least 5000, ") != std::string::npos);
+        CHECK(engine->table.probe(w.parent.key(), 0)->depth == 3);
+    }
+}
+
+TEST_CASE("late move pruning: the quiet moves of a node with many, and the reduced depth counts") {
+    // After g1f1 g8h8 a1b1 Black has 4 left, and 3 after the internal reduction.
+    for (const int before : {-2, -1}) {
+        const OpenLine w{.rootDepth = 9, .first = G1f1, .reply = G8h8, .second = makeMove(0, 1), .before = before};
+        const auto engine = searchLine(w);
+        CHECK(engine->table.probe(w.node.key(), 0)->depth == 3);
+        MoveList moves;
+        generateLegal(w.node, moves);
+        int searched = 0;
+        for (int i = 0; i < moves.size; ++i) {
+            const Position answer = after(w.node, {moves.moves[i]});
+            REQUIRE(!childrenOf(answer).empty());
+            searched += !isNoisy(w.node, moves.moves[i]) && engine->table.probe(answer.key(), 0)->depth > 0;
+        }
+        CHECK(searched == (before == -2 ? 13 : 6));
     }
 }
 

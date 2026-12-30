@@ -34,8 +34,14 @@ constexpr bool allowsShortcuts(bool inCheck, int alpha, int beta) {
     return !inCheck && beta - alpha == 1 && !isMate(alpha) && !isMate(beta);
 }
 
+// Did our evaluation go up since our last move? `before` is what it was then, or NoScore if that is not known: at the
+// first two half-moves, and if we were in check.
+constexpr bool isImproving(int eval, int before) { return before == NoScore || eval > before; }
+
 // Reverse futility: so far ahead that the opponent will hardly catch up in the depth that is left.
-constexpr bool farAhead(int depth, int eval, int beta) { return depth <= 6 && eval - 80 * depth >= beta; }
+constexpr bool farAhead(int depth, int eval, int beta, bool improving) {
+    return depth <= 6 && eval - 80 * (improving ? depth - 1 : depth) >= beta;
+}
 
 // Null move: is it worth passing the turn, to see if we still win? Never twice in a row. With only pawns and a king,
 // having to move can be a disadvantage, so passing would look too good.
@@ -75,8 +81,8 @@ constexpr bool bestUnknown(int depth, Move known, bool inCheck, int alpha, int b
 
 // Late move pruning: after this many quiet moves, the other quiet ones are hardly worth a look. `best` is a mate score
 // too while nothing was searched, so the first move is never skipped, and a side that gets mated tries everything.
-constexpr bool tooLate(int depth, int quietsSearched, int best) {
-    return depth <= 5 && quietsSearched >= 4 + depth * depth && !isMate(best);
+constexpr bool tooLate(int depth, int quietsSearched, int best, bool improving) {
+    return depth <= 5 && quietsSearched >= (4 + depth * depth) / (improving ? 1 : 2) && !isMate(best);
 }
 
 // Futility: so far behind that a quiet move will hardly catch up in the depth that is left. `best` is as in tooLate.

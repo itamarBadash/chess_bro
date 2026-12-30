@@ -161,7 +161,9 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     if (hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
     const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
     const bool shortcuts = features.shortcuts && allowsShortcuts(inCheck, alpha, beta);
-    if (shortcuts && farAhead(depth, eval, beta)) return eval;
+    frames[ply].staticEval = eval;
+    const bool improving = isImproving(eval, ply >= 2 ? frames[ply - 2].staticEval : NoScore);
+    if (shortcuts && farAhead(depth, eval, beta, improving)) return eval;
     if (shortcuts && triesPass(pos, depth, eval, beta, frames[ply - 1].current == Move{})) {
         Position next = pos;
         next.playNull();
@@ -188,7 +190,8 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         const bool quiet = !isNoisy(pos, m);
-        if (shortcuts && quiet && (tooLate(depth, quiets.size, best) || tooFarBehind(depth, eval, alpha, best)))
+        if (shortcuts && quiet &&
+            (tooLate(depth, quiets.size, best, improving) || tooFarBehind(depth, eval, alpha, best)))
             continue;  // losing captures may still come
         if (shortcuts && losesTooMuch(pos, m, quiet, depth, best)) continue;
         Position next = pos;
