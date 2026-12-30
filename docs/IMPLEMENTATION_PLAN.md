@@ -671,7 +671,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 | [x] 4.11 | A | 10 Late move reduction | `shortcuts.h` | Reduced depth always between 1 and `depth - 1`, for every depth and move number | 4.5 | `Reduce late moves` |
 | [x] 4.12 | B | 11 Late move pruning | `shortcuts.h` | Condition function; the first move is always searched | 4.5 | `Prune late quiet moves` |
 | [x] 4.13 | A | 12 Futility | `shortcuts.h` | Condition function; never the first move | 4.3 | `Add futility pruning` |
-| [ ] 4.14 | B | 13 Exchange pruning | `shortcuts.h` | Condition function, quiet and noisy | 4.6b | `Prune losing exchanges` |
+| [x] 4.14 | B | 13 Exchange pruning | `shortcuts.h` | Condition function, quiet and noisy | 4.6b | `Prune losing exchanges` |
 | [ ] 4.15 | A | 14 Internal reduction | `shortcuts.h` | Condition function | 4.2 | `Reduce when no best move is known` |
 | [ ] 4.16 | B | 15 Improving | `shortcuts.h` | Condition function, including the first 2 plies and after a check, where there is no earlier value | 4.9, 4.12 | `Prune less when improving` |
 | [ ] 4.17 | A | 16 Continuation history | `moveorder` | LLD 13, test 3 for this table; skipped after a pass | 4.5 | `Add continuation history` |
