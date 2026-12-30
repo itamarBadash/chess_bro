@@ -810,7 +810,7 @@ All moves are generated and scored together. Generating them in steps is faster,
 
 **Late move reduction.** For quiet moves from the fourth legal move on, at `depth >= 3`:
 
-`r = 0.8 + ln(depth) * ln(move number) / 2.3`, rounded down, from a table built at start-up. One less on the main line, one less for a killer, and minus `history / 8192`. Then `r` is limited so the reduced depth is between 1 and `depth - 1`. If the reduced search beats `alpha`, repeat it at full depth with the zero window, then follow rule 2.
+`r = 0.8 + ln(depth) * ln(move number) / 2.3`, rounded down, from a table built at start-up. One less on the main line, one less for a killer, and minus `history / 8192`. Then `r` is limited so the reduced depth is between 1 and `depth - 1`. If the reduced search beats `alpha`, repeat it at full depth with the zero window, then follow rule 2. The move number counts all legal moves, noisy ones too. An open `beta` (`Infinite`) does not count as a mate score here, so the root can reduce as well. Without row 2 there are no reductions.
 
 **Continuation history.** `int16_t cont[12][64][12][64]`: previous piece and target, then this piece and target, about 1.2 MB per thread. One table, used for the move 1 ply back and the move 2 plies back. Updated and limited like history, and added to it. Skipped after a pass.
 
