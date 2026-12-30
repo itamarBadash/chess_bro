@@ -162,6 +162,14 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
     const bool shortcuts = features.shortcuts && allowsShortcuts(inCheck, alpha, beta);
     if (shortcuts && farAhead(depth, eval, beta)) return eval;
+    if (shortcuts && triesPass(pos, depth, eval, beta, frames[ply - 1].current == Move{})) {
+        Position next = pos;
+        next.playNull();
+        frames[ply].current = Move{};
+        const int score = -search(next, depthAfterPass(depth), -beta, -alpha, ply + 1);
+        if (stopped) return 0;
+        if (score >= beta) return isMate(score) ? beta : score;  // no real line proves this mate
+    }
     const int oldAlpha = alpha;
 
     MoveList moves;
@@ -175,6 +183,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
+        frames[ply].current = m;
         // After the first legal move, a window of one point is enough to see that a move is not better. If it is
         // better, and does not end this node, the full window finds its real score. That never happens if our own
         // window is one point wide.

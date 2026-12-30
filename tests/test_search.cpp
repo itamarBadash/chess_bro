@@ -1622,6 +1622,194 @@ TEST_CASE("reverse futility returns the evaluation, and stores nothing") {
     for (const Position& pos : {left, back}) CHECK(engine->table.probe(pos.key(), 0)->score == MateBound - 1);
 }
 
+TEST_CASE("null move: tried from depth 3, if not behind, not after a pass, and only with a piece") {
+    const Position piece = fromFen("4k3/p7/8/8/8/8/P7/4K1N1 w - - 0 1");
+    for (const int beta : {-300, 0, 51}) {
+        CAPTURE(beta);
+        CHECK(!triesPass(piece, 2, beta, beta, false));
+        CHECK(triesPass(piece, 3, beta, beta, false));
+        CHECK(triesPass(piece, 4, beta + 1, beta, false));
+        CHECK(triesPass(piece, 20, beta + 1, beta, false));
+        CHECK(!triesPass(piece, 3, beta - 1, beta, false));
+        CHECK(!triesPass(piece, 3, beta, beta, true));
+    }
+    for (const std::string letter : {"N", "B", "R", "Q"}) {
+        CAPTURE(letter);
+        const Position ours = fromFen("4k3/p7/8/8/8/8/P7/" + letter + "3K3 w - - 0 1");
+        CHECK(triesPass(ours, 3, 0, 0, false));
+        CHECK(triesPass(swapColors(ours), 3, 0, 0, false));
+        Position theirs = ours;
+        theirs.playNull();  // now the side with only a pawn and a king is to move
+        CHECK(!triesPass(theirs, 3, 0, 0, false));
+    }
+    CHECK(!triesPass(fromFen("4k3/p7/8/8/8/8/P7/4K3 w - - 0 1"), 3, 0, 0, false));
+    CHECK(!triesPass(fromFen("4k2q/8/8/8/8/8/8/4K3 w - - 0 1"), 3, 0, 0, false));
+}
+
+TEST_CASE("null move: the depth after a pass") {
+    const int expected[] = {-1, -1, 0, 1, 2, 2, 3, 4, 5, 5};  // from depth 3
+    for (int depth = 3; depth <= 12; ++depth) {
+        CAPTURE(depth);
+        CHECK(depthAfterPass(depth) == expected[depth - 3]);
+    }
+}
+
+// Each king can only step sideways, and nothing else can move. So a position that is reached with one pass is never
+// reached without one.
+static Position corridor(int whiteFile, int blackFile, Color toMove, bool bishops = true) {
+    std::string top = bishops ? ".......b" : "........", bottom = bishops ? ".......B" : "........";
+    top[blackFile] = 'k';
+    bottom[whiteFile] = 'K';
+    for (std::string* rank : {&top, &bottom})
+        for (char& c : *rank)
+            if (c == '.') c = '1';
+    return fromFen(top + "/p1p1p1p1/P1P1P1P1/8/8/p1p1p1p1/P1P1P1P1/" + bottom +
+                   (toMove == White ? " w - - 0 1" : " b - - 0 1"));
+}
+
+// Searches the corridor from kings on d1 and d8. For the last depth, Table settles almost every position off the main
+// line, at 900 for the side to move, so leaving the planned lines is always bad. The main line is d1e1 d8e8 e1d1 e8d8,
+// a repetition: 0. The other move is d1c1. Its line d8c8 c1b1 leads to `node`, where Black has `depth` left, a window
+// from -1 to 0, and only moves that lose 900.
+struct Corridor {
+    std::unique_ptr<Engine> engine;
+    Position node, passed, parent;  // passed: node after a pass. parent: before c1b1
+    std::string planted;            // what Table had for `node`
+    // What White gets in `parent`. That is what `node` returned, seen from the other side.
+    std::string value() const { return text(engine->table.probe(parent.key(), 0)); }
+};
+
+static void plant(Table& table, const Position& pos, int score, int eval, int depth, Move m = {},
+                  Bound bound = Bound::Exact) {
+    table.store(pos.key(), 0, m, score, eval, depth, bound);
+}
+
+static Corridor searchCorridor(int depth, int eval, const std::function<void(Table&, const Corridor&)>& more,
+                               Features features = {}, bool bishops = true) {
+    auto at = [&](int whiteFile, int blackFile, Color toMove) {
+        return corridor(whiteFile, blackFile, toMove, bishops);
+    };
+    Corridor c{std::make_unique<Engine>(features), at(1, 2, Black), at(1, 2, White), at(2, 2, White), {}};
+    Table& table = c.engine->table;
+    Limits limits;
+    limits.depth = depth + 3;
+    const std::atomic<bool> stop = false;
+    const SearchResult result = c.engine->searcher.run(at(3, 3, White), {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth != depth + 2) return;
+        REQUIRE(info.line[0] == D1e1);
+        table.clear();
+        // The main line. A pass would look very good for each side, but is not allowed there.
+        const struct { int white, black; Color toMove; Move m; } line[] = {
+            {3, 3, White, D1e1}, {4, 3, Black, makeMove(59, 60)}, {4, 4, White, makeMove(4, 3)},
+            {3, 4, Black, makeMove(60, 59)}};
+        for (const auto& [white, black, toMove, m] : line) {
+            plant(table, at(white, black, toMove), 0, 5000, 0, m);
+            plant(table, at(white, black, Color(1 - toMove)), -900, 0, 100);
+        }
+        plant(table, at(2, 3, Black), 0, -1, 0, makeMove(59, 58));  // after d1c1. The answer d8c8 comes first
+        plant(table, at(2, 4, White), -900, 0, 100);                // the other answer always refutes d1c1
+        plant(table, c.parent, 0, 0, 0);
+        plant(table, c.node, -900, eval, 0, Move{}, Bound::Upper);
+        c.planted = text(table.probe(c.node.key(), 0));
+        more(table, c);
+        for (int white = 0; white < 7; ++white)
+            for (int black = 0; black < 7; ++black)
+                for (const Color toMove : {White, Black}) {
+                    const Position pos = at(white, black, toMove);
+                    if (!table.probe(pos.key(), 0)) plant(table, pos, 900, 5000, 100);
+                }
+    });
+    CHECK(toText(result.best) == "d1e1");
+    CHECK(result.score == 0);
+    return c;
+}
+
+TEST_CASE("null move: a node that still wins after a pass ends there, and stores nothing") {
+    auto passGives = [](int score) {
+        return [score](Table& table, const Corridor& c) { plant(table, c.passed, -score, 0, 100); };
+    };
+    const std::string searched = "at least 900, ";  // the node was searched with real moves
+    auto has = [](const Corridor& c, const std::string& part) {
+        CAPTURE(c.value());
+        CAPTURE(part);
+        CHECK(c.value().find(part) != std::string::npos);
+        return text(c.engine->table.probe(c.node.key(), 0)) == c.planted;
+    };
+    for (const int depth : {3, 4, 9}) {
+        CAPTURE(depth);
+        CHECK(has(searchCorridor(depth, 0, passGives(0)), "at most 0, "));
+        CHECK(has(searchCorridor(depth, 0, passGives(70)), "at most -70, "));
+        CHECK(has(searchCorridor(depth, 0, passGives(MateBound - 1)), "at most -900, "));  // c1d1 gives that
+        CHECK(has(searchCorridor(depth, 0, passGives(Mate - 20)), "at most 0, "));  // not a mate score, but beta
+        CHECK(!has(searchCorridor(depth, 0, passGives(-1)), searched));
+        CHECK(!has(searchCorridor(depth, -1, passGives(70)), searched));
+        CHECK(!has(searchCorridor(depth, 0, passGives(70), TableAndZeroWindow), searched));
+        CHECK(!has(searchCorridor(depth, 0, passGives(70), {}, false), searched));
+    }
+    CHECK(!has(searchCorridor(2, 0, passGives(70)), searched));
+}
+
+TEST_CASE("null move: the position after a pass is searched to the reduced depth") {
+    // From depth 9 it is 3. An entry with less depth is not used. Then every answer of White loses 900.
+    for (const int depth : {2, 3}) {
+        CAPTURE(depth);
+        const Corridor c = searchCorridor(9, 0, [&](Table& table, const Corridor& k) {
+            plant(table, k.passed, -70, 0, depth);
+        });
+        CAPTURE(c.value());
+        CHECK(c.value().find(depth == 3 ? "at most -70, " : "at most -900, ") != std::string::npos);
+    }
+}
+
+TEST_CASE("null move: never twice in a row") {
+    // White looks ahead after Black's pass, and has 3 left. A second pass would lead back to `node` with nothing left,
+    // where Table has -900 for Black. So White would seem to win, and Black's pass to fail.
+    const Corridor c = searchCorridor(9, 0, [](Table& table, const Corridor& k) {
+        plant(table, k.passed, 0, 60, 0);
+    });
+    CAPTURE(c.value());
+    CHECK(c.value().find("at most -900, ") != std::string::npos);
+}
+
+TEST_CASE("null move: allowed again after a real move") {
+    // Black tries a pass after d1c1, which fails, and then plays d8c8. There White can pass, and wins.
+    std::string planted;
+    const Corridor c = searchCorridor(3, 0, [&](Table& table, const Corridor& k) {
+        plant(table, corridor(2, 3, Black), 0, 0, 0, makeMove(59, 58));
+        plant(table, k.parent, 0, 1, 0);
+        plant(table, corridor(2, 2, Black), -70, 0, 100);
+        planted = k.value();
+    });
+    CHECK(c.value() == planted);  // so White's real moves were not searched
+}
+
+TEST_CASE("null move: a stop during the search after a pass ends everything at once") {
+    // White is a bishop ahead, so the 0 of a stopped search looks like a pass that failed.
+    const Position root = fromFen("3k4/p1p1p1p1/P1P1P1P1/8/8/p1p1p1p1/P1P1P1P1/3K3B w - - 0 1");
+    const auto engine = std::make_unique<Engine>(Features{});
+    Limits limits;
+    limits.depth = 8;
+    const std::uint64_t all = searchWith(*engine, root, limits).result.nodes;
+    for (limits.nodes = 1; limits.nodes < all; ++limits.nodes) {
+        CAPTURE(limits.nodes);
+        engine->table.clear();
+        engine->searcher.newGame();
+        CHECK(searchWith(*engine, root, limits).result.nodes == limits.nodes);
+    }
+}
+
+TEST_CASE("a repetition scores 0, also for a side that is far ahead") {
+    // d1c1 d8c8 c1d1 c8d8 repeats the root, where White looks 5000 ahead.
+    const Position before = corridor(3, 2, Black);
+    const Corridor c = searchCorridor(2, 0, [&](Table& table, const Corridor& k) {
+        plant(table, k.node, 900, 5000, 100);
+        plant(table, before, 0, -1, 0);
+    });
+    CAPTURE(c.value());
+    CHECK(c.value().find("at most 0, ") != std::string::npos);
+    CHECK(text(c.engine->table.probe(before.key(), 0)).find("at least 0, ") != std::string::npos);
+}
+
 // Over a minute under asan until later shortcuts make the search smaller.
 TEST_CASE("with everything on, 1,000 positions from random games give only legal moves" *
           doctest::test_suite("slow")) {

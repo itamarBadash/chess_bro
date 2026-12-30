@@ -48,6 +48,7 @@ struct Features {
 struct Frame {
     Move line[MaxPly + 1];  // best line from here
     int lineLength;
+    Move current;     // being searched here, or "no move" for a pass
     Move killers[2];  // the last two quiet moves that ended a node at this half-move, newest first
 };
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "types.h"
+#include "position.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +34,14 @@ constexpr bool allowsShortcuts(bool inCheck, int alpha, int beta) {
 
 // Reverse futility: so far ahead that the opponent will hardly catch up in the depth that is left.
 constexpr bool farAhead(int depth, int eval, int beta) { return depth <= 6 && eval - 80 * depth >= beta; }
+
+// Null move: is it worth passing the turn, to see if we still win? Never twice in a row. With only pawns and a king,
+// having to move can be a disadvantage, so passing would look too good.
+inline bool triesPass(const Position& pos, int depth, int eval, int beta, bool afterPass) {
+    const Color us = pos.sideToMove();
+    return depth >= 3 && eval >= beta && !afterPass && pos.pieces(us) != (pos.pieces(us, Pawn) | pos.pieces(us, King));
+}
+constexpr int depthAfterPass(int depth) { return depth - 4 - depth / 4; }  // 0 and below is quiescence
 
 struct Window {
     int alpha, beta;
