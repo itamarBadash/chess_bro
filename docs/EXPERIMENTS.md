@@ -21,3 +21,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-30 | 64165f1 | d8ca489 | 0..5 | 446 | +153.4 ± 28.1 | pass | 1890772 | Row 8: Reverse futility. Mistakes: new 159, old 176 of 300 |
 | 2026-12-30 | 5917d20 | 4c2c194 | 0..5 | 582 | +111.1 ± 24.7 | pass | 931674 | Row 9: Null move. Mistakes: new 144, old 159 of 300 |
 | 2026-12-30 | 2cb5cc6 | 3cb27d6 | 0..5 | 508 | +129.5 ± 26.1 | pass | 431804 | Row 10: Late move reduction. Mistakes: new 141, old 144 of 300 |
+| 2026-12-30 | 7eb0c20 | aa0c0ef | 0..5 | 746 | +65.0 ± 19.3 | pass | 3678481 | Row 11: Late move pruning. Mistakes: new 123, old 141 of 300. Bench depth is 10 from here on |
