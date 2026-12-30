@@ -665,7 +665,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 | [x] 4.5 | A | 4 History | `moveorder`, `shortcuts.h` | LLD 13, test 3; extend test 2 | 4.4 | `Order quiet moves by history` |
 | [x] 4.6b | B | 5 Exchange evaluation | `moveorder` | Complete LLD 13, test 2; quiescence skips a losing capture | 4.5, 4.6a | `Use exchange evaluation in search` |
 | [x] 4.7 | A | 6 Check extension | `shortcuts.h` | LLD 13, test 6; a search that reaches `MaxPly`, for the guards in `search` and `quiesce` and the size of `keys`. It was too slow in 4.3: the best line was 93 of 128, from `k7/1p1p2p1/1PpP2P1/p1P5/P7/8/8/6K1 b - - 0 1` | 4.3 | `Extend checks` |
-| [ ] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
+| [x] 4.8 | B | 7 Aspiration window | `shortcuts.h` | Widening function: doubles, moves only the failing side, stops at the full window | 4.3 | `Add aspiration windows` |
 | [ ] 4.9 | A | 8 Reverse futility | `shortcuts.h` | Condition function at and either side of its limit | 4.3 | `Add reverse futility pruning` |
 | [ ] 4.10 | B | 9 Null move | `shortcuts.h` | LLD 13, test 5, on the condition function; never twice in a row | 4.3 | `Add null move pruning` |
 | [ ] 4.11 | A | 10 Late move reduction | `shortcuts.h` | Reduced depth always between 1 and `depth - 1`, for every depth and move number | 4.5 | `Reduce late moves` |
