@@ -19,3 +19,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-30 | 60e5ade | 0b909c4 | 0..5 | 1658 | +29.8 ± 13.2 | pass | 8629627 | Row 6: Check extension. Mistakes: new 177, old 194 of 300. The laptop ran at about half its usual speed at the start |
 | 2026-12-30 | d1fa8b8 | 6f2a8ea | 0..5 | 4216 | +10.7 ± 7.3 | pass | 8610742 | Row 7: Aspiration window. Mistakes: new 176, old 177 of 300. The laptop ran at about half its usual speed at the start |
 | 2026-12-30 | 64165f1 | d8ca489 | 0..5 | 446 | +153.4 ± 28.1 | pass | 1890772 | Row 8: Reverse futility. Mistakes: new 159, old 176 of 300 |
+| 2026-12-30 | 5917d20 | 4c2c194 | 0..5 | 582 | +111.1 ± 24.7 | pass | 931674 | Row 9: Null move. Mistakes: new 144, old 159 of 300 |
