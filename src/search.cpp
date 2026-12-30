@@ -171,34 +171,46 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (score >= beta) return isMate(score) ? beta : score;  // no real line proves this mate
     }
     const int oldAlpha = alpha;
+    const bool mainLine = beta - alpha > 1;
 
     MoveList moves;
     generate(pos, Gen::All, moves);
     int scores[256];
     const Move first = ply == 0 && rootBest != Move{} ? rootBest : hit ? hit->move : Move{};
-    scoreMoves(pos, moves, first, frames[ply].killers, history, scores);
+    const Move(&killers)[2] = frames[ply].killers;
+    scoreMoves(pos, moves, first, killers, history, scores);
     MoveList quiets;  // searched so far
+    int moveNumber = 0;
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         Position next = pos;
         if (!next.play(m)) continue;
         frames[ply].current = m;
+        ++moveNumber;
+        const bool quiet = !isNoisy(pos, m);
         // After the first legal move, a window of one point is enough to see that a move is not better. If it is
         // better, and does not end this node, the full window finds its real score. That never happens if our own
-        // window is one point wide.
+        // window is one point wide. A late quiet move gets less depth at first, and all of it if it is better.
         int score = 0;
         bool full = !features.zeroWindow || best == -Infinite;
         if (!full) {
-            score = -search(next, depth - 1, -alpha - 1, -alpha, ply + 1);
+            int nextDepth = depth - 1;
+            if (features.shortcuts && quiet && allowsReduction(inCheck, alpha, beta, best))
+                nextDepth = depthAfterQuiet(depth, moveNumber, mainLine, m == killers[0] || m == killers[1],
+                                            history[pos.sideToMove()][m.from()][m.to()]);
+            score = -search(next, nextDepth, -alpha - 1, -alpha, ply + 1);
             if (stopped) return 0;
+            if (nextDepth < depth - 1 && score > alpha) {
+                score = -search(next, depth - 1, -alpha - 1, -alpha, ply + 1);
+                if (stopped) return 0;
+            }
             full = score > alpha && score < beta;
         }
         if (full) {
             score = -search(next, depth - 1, -beta, -alpha, ply + 1);
             if (stopped) return 0;
         }
-        const bool quiet = !isNoisy(pos, m);
         if (quiet) quiets.add(m);
         // "<" would change nothing in the first of the next two tests, as a score equal to `best` never beats `alpha`.
         // In the second it would record a move that is no better than what we had, and Table would keep it.

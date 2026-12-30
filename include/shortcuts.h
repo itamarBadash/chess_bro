@@ -3,6 +3,8 @@
 #include "position.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 
@@ -42,6 +44,28 @@ inline bool triesPass(const Position& pos, int depth, int eval, int beta, bool a
     return depth >= 3 && eval >= beta && !afterPass && pos.pieces(us) != (pos.pieces(us, Pawn) | pos.pieces(us, King));
 }
 constexpr int depthAfterPass(int depth) { return depth - 4 - depth / 4; }  // 0 and below is quiescence
+
+// Late move reduction: good moves come early, so late quiet moves are searched less deeply at first. May this node do
+// that? It may on the main line too, where beta can be open.
+constexpr bool allowsReduction(bool inCheck, int alpha, int beta, int best) {
+    return !inCheck && !isMate(alpha) && (!isMate(beta) || beta == Infinite) && !isMate(best);
+}
+inline double reduction(int depth, int moveNumber) { return 0.8 + std::log(depth) * std::log(moveNumber) / 2.3; }
+// Rounded down. Filled before main() starts, so threads only ever read it.
+inline const auto Reductions = [] {
+    std::array<std::array<std::uint8_t, 256>, MaxPly> table{};
+    for (int depth = 1; depth < MaxPly; ++depth)
+        for (int moveNumber = 1; moveNumber < 256; ++moveNumber)
+            table[depth][moveNumber] = std::uint8_t(reduction(depth, moveNumber));
+    return table;
+}();
+// The depth for the position after a quiet move, the first time it is searched. It is depth - 1 without a reduction.
+// `moveNumber` counts the legal moves from 1.
+inline int depthAfterQuiet(int depth, int moveNumber, bool mainLine, bool killer, int history) {
+    if (depth < 3 || moveNumber < 4) return depth - 1;
+    const int less = Reductions[depth][moveNumber] - mainLine - killer - history / 8192;
+    return std::clamp(depth - 1 - less, 1, depth - 1);
+}
 
 struct Window {
     int alpha, beta;

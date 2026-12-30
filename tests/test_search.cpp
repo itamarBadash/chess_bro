@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -17,6 +18,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -938,7 +940,7 @@ TEST_CASE("what each kind of node stores") {
 }
 
 TEST_CASE("in quiescence, a capture that gets exactly the score we already had is not stored") {
-    // h8d8 d5c4 d8c8 already wins the bishop. h8h5 c8f5 h5f5 comes to the same score.
+    // h8d8 d5c4 d8c8 already wins the bishop. h8f8 c8f5 h5f5 comes to the same score.
     const Position pos = fromFen("2b4R/8/8/3k4/8/8/8/7K w - - 1 12");
     const auto engine = std::make_unique<Engine>(OnlyTable);
     searchTo(*engine, 1, pos);
@@ -1550,10 +1552,10 @@ TEST_CASE("a score exactly on the lower edge of the window is a miss, because it
 }
 
 TEST_CASE("a mate far outside the window gets its exact score") {
-    // The same scores as with the full window. Until depth 5 at least, the score is about a rook or a queen.
+    // The same scores as with the full window. Until depth 5, the score is only about the pieces.
     const struct { const char* fen; int depth, score; } cases[] = {
-        {"7k/8/8/4K3/8/8/8/R7 w - - 0 1", 5, Mate - 5},
-        {"k7/8/8/8/3K4/8/7Q/8 b - - 0 1", 8, -(Mate - 8)},
+        {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", 5, Mate - 5},
+        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", 5, -(Mate - 6)},
     };
     for (const auto& [fen, depth, score] : cases)
         for (const Position& pos : {fromFen(fen), swapColors(fromFen(fen))}) {
@@ -1783,18 +1785,24 @@ TEST_CASE("null move: allowed again after a real move") {
     CHECK(c.value() == planted);  // so White's real moves were not searched
 }
 
-TEST_CASE("null move: a stop during the search after a pass ends everything at once") {
-    // White is a bishop ahead, so the 0 of a stopped search looks like a pass that failed.
-    const Position root = fromFen("3k4/p1p1p1p1/P1P1P1P1/8/8/p1p1p1p1/P1P1P1P1/3K3B w - - 0 1");
-    const auto engine = std::make_unique<Engine>(Features{});
-    Limits limits;
-    limits.depth = 8;
-    const std::uint64_t all = searchWith(*engine, root, limits).result.nodes;
-    for (limits.nodes = 1; limits.nodes < all; ++limits.nodes) {
-        CAPTURE(limits.nodes);
-        engine->table.clear();
-        engine->searcher.newGame();
-        CHECK(searchWith(*engine, root, limits).result.nodes == limits.nodes);
+TEST_CASE("a stop during the search after a pass, or during any search of a late move, ends everything at once") {
+    // In the first, White is a bishop ahead, so the 0 of a stopped search looks like a pass that failed.
+    const struct { const char* fen; int depth; } cases[] = {
+        {"3k4/p1p1p1p1/P1P1P1P1/8/8/p1p1p1p1/P1P1P1P1/3K3B w - - 0 1", 8},
+        {"1K6/8/8/1p2p3/2r5/6k1/8/8 w - - 8 18", 5},  // late moves that do better than expected
+    };
+    for (const auto& [fen, depth] : cases) {
+        const Position root = fromFen(fen);
+        const auto engine = std::make_unique<Engine>(Features{});
+        Limits limits;
+        limits.depth = depth;
+        const std::uint64_t all = searchWith(*engine, root, limits).result.nodes;
+        for (limits.nodes = 1; limits.nodes < all; ++limits.nodes) {
+            CAPTURE(limits.nodes);
+            engine->table.clear();
+            engine->searcher.newGame();
+            CHECK(searchWith(*engine, root, limits).result.nodes == limits.nodes);
+        }
     }
 }
 
@@ -1808,6 +1816,254 @@ TEST_CASE("a repetition scores 0, also for a side that is far ahead") {
     CAPTURE(c.value());
     CHECK(c.value().find("at most 0, ") != std::string::npos);
     CHECK(text(c.engine->table.probe(before.key(), 0)).find("at least 0, ") != std::string::npos);
+}
+
+TEST_CASE("null move: the search after a pass has the window of this node") {
+    // Table only knows that White gets at most 0 there. That is enough for a window from 0 to 1, not from -1 to 0.
+    const Corridor c = searchCorridor(9, 0, [](Table& table, const Corridor& k) {
+        plant(table, k.passed, 0, 0, 100, Move{}, Bound::Upper);
+    });
+    CAPTURE(c.value());
+    CHECK(c.value().find("at most 0, ") != std::string::npos);
+}
+
+TEST_CASE("null move: the position after a pass is one half-move further") {
+    // As in "never twice in a row", but first c1d1 c8b8 is searched, and there White plays real moves. If the pass
+    // were counted as two half-moves, White would take the last of those for Black's last move, and pass too.
+    const Corridor c = searchCorridor(9, 0, [](Table& table, const Corridor& k) {
+        plant(table, k.passed, 0, 60, 0);
+        plant(table, k.parent, 0, 0, 0, makeMove(2, 3));
+        plant(table, corridor(3, 2, Black), 0, -1, 0, makeMove(58, 57));
+        plant(table, corridor(3, 1, White), 0, 0, 0);
+    });
+    CAPTURE(c.value());
+    CHECK(c.value().find("at most -900, ") != std::string::npos);
+}
+
+TEST_CASE("late move reduction: not in check, and not if a mate is near") {
+    CHECK(allowsReduction(false, 50, 51, 40));
+    CHECK(allowsReduction(false, 50, 500, 50));
+    CHECK(allowsReduction(false, 50, Infinite, 50));  // an open window is not a mate
+    CHECK(!allowsReduction(true, 50, 51, 40));
+    for (const int mate : {MateBound, Mate - 1, -MateBound, -(Mate - 2)}) {
+        CAPTURE(mate);
+        CHECK(!allowsReduction(false, mate, 31500, 40));
+        CHECK(!allowsReduction(false, 50, mate, 40));
+        CHECK(!allowsReduction(false, 50, 51, mate));
+    }
+    CHECK(allowsReduction(false, -(MateBound - 1), MateBound - 1, -(MateBound - 1)));
+}
+
+TEST_CASE("late move reduction: the depth after a quiet move") {
+    auto depths = [](int moveNumber, bool mainLine = false, bool killer = false, int history = 0) {
+        std::string found;
+        for (const int depth : {3, 6, 10, 20})
+            found += std::to_string(depthAfterQuiet(depth, moveNumber, mainLine, killer, history)) + " ";
+        return found;
+    };
+    CHECK(depths(1) == "2 5 9 19 ");
+    CHECK(depths(3) == "2 5 9 19 ");
+    CHECK(depths(4) == "1 4 7 17 ");    // 1.46, 1.88, 2.19 and 2.61 less
+    CHECK(depths(10) == "1 3 6 16 ");   // 1.90, 2.59, 3.11 and 3.80 less
+    CHECK(depths(40) == "1 2 5 14 ");   // 2.56, 3.67, 4.49 and 5.60 less
+    CHECK(depths(10, true) == "2 4 7 17 ");
+    CHECK(depths(10, false, true) == "2 4 7 17 ");
+    CHECK(depths(10, true, true) == "2 5 8 18 ");
+    CHECK(depths(10, false, false, 8191) == "1 3 6 16 ");
+    CHECK(depths(10, false, false, 8192) == "2 4 7 17 ");
+    CHECK(depths(10, false, false, 16384) == "2 5 8 18 ");
+    CHECK(depths(10, false, false, -8191) == "1 3 6 16 ");
+    CHECK(depths(10, false, false, -8192) == "1 2 5 15 ");
+    CHECK(depths(10, false, false, -16384) == "1 1 4 14 ");
+    for (const int moveNumber : {4, 40, 255}) CHECK(depthAfterQuiet(2, moveNumber, false, false, 0) == 1);
+}
+
+TEST_CASE("late move reduction: the depth after a quiet move is always from 1 to depth - 1") {
+    int wrong = 0;
+    for (int depth = 2; depth < MaxPly; ++depth)
+        for (int moveNumber = 1; moveNumber < 256; ++moveNumber)
+            for (const bool mainLine : {false, true})
+                for (const bool killer : {false, true})
+                    for (const int history : {-16384, -8192, 0, 8192, 16384}) {
+                        const int next = depthAfterQuiet(depth, moveNumber, mainLine, killer, history);
+                        wrong += next < 1 || next > depth - 1;
+                    }
+    CHECK(wrong == 0);
+    CHECK(depthAfterQuiet(1, 200, false, false, 0) == 0);
+}
+
+TEST_CASE("late move reduction: rounding cannot differ from one computer to another") {
+    // Logarithms can differ in the last digits. No value is so close to a whole number that this matters.
+    double closest = 1;
+    for (int depth = 1; depth < MaxPly; ++depth)
+        for (int moveNumber = 1; moveNumber < 256; ++moveNumber) {
+            const double value = reduction(depth, moveNumber);
+            closest = std::min(closest, std::abs(value - std::round(value)));
+        }
+    CHECK(closest > 1e-9);
+}
+
+// Like the corridor, but Black also has a rook and a knight. f5d4, f5h4 and f5h6 win a piece, h8h7 loses the rook.
+static Position workshop(int whiteFile, int blackFile, Color toMove) {
+    std::string top = ".......r", bottom = "........";
+    top[blackFile] = 'k';
+    bottom[whiteFile] = 'K';
+    for (std::string* rank : {&top, &bottom})
+        for (char& c : *rank)
+            if (c == '.') c = '1';
+    return fromFen(top + "/p1p1p1pB/P1P1P1PN/5n2/3N3B/p1p1p1p1/P1P1P1P1/" + bottom +
+                   (toMove == White ? " w - - 0 1" : " b - - 0 1"));
+}
+
+struct Workshop {
+    int rootDepth = 0;
+    bool mainLine = false;    // look at Black's moves after d1e1, on the main line, and not at those after c1b1
+    bool killer = false;      // h8f8 has just ended the sibling node after c1d1
+    int score = 5000;         // what White gets after every move of Black
+    std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
+    int betterDepth = 0;
+    Features features = {};
+};
+
+// How much less depth than usual each of Black's moves gets, or "-" if Table never settles it. Every position after
+// them is in Table with an entry of depth `known`, which settles the search if that is enough. If not, the search
+// replaces it. So the first `known` that is enough is the depth that was asked for. As in the corridor, Table settles
+// everything else. Then the depth and score of the node, and whether the answers to the `better` move were searched.
+static std::string reductions(const Workshop& w) {
+    const Position root = workshop(3, 3, White), parent = workshop(2, 2, White), sibling = workshop(3, 2, Black);
+    const Position node = w.mainLine ? workshop(4, 3, Black) : workshop(1, 2, Black);
+    const Move h8f8 = makeMove(63, 61), d8e8 = makeMove(59, 60);
+
+    struct Planted {
+        Position pos;
+        int score, eval, depth;
+        Move m;
+    };
+    std::vector<Planted> planted;
+    std::set<std::uint64_t> keys;
+    auto add = [&](const Position& pos, int score, int eval, int depth, Move m = {}) {
+        if (keys.insert(pos.key()).second) planted.push_back({pos, score, eval, depth, m});  // the first one counts
+    };
+    // The main line: d1e1 d8e8 e1d1 e8d8, a repetition
+    add(root, 0, 0, 0, D1e1);
+    add(workshop(4, 3, Black), 0, 0, 0, d8e8);
+    add(workshop(4, 4, White), 0, 0, 0, makeMove(4, 3));
+    add(workshop(3, 4, Black), 0, 0, 0, makeMove(60, 59));
+    // d1c1 d8c8, and then c1b1 leads to the other node. d8e8 always refutes d1c1.
+    add(workshop(2, 3, Black), 0, -1, 0, makeMove(59, 58));
+    add(workshop(2, 4, White), -5000, 0, 100);
+    add(parent, 0, -1, 0, w.killer ? makeMove(2, 3) : makeMove(2, 1));
+    add(node, -5000, -1, 0, makeMove(58, 57));
+    if (w.killer) {
+        add(sibling, 0, -1, 0, h8f8);
+        add(after(sibling, {h8f8}), -5000, 0, 100);
+    }
+    MoveList moves;
+    generateLegal(node, moves);
+    std::vector<Position> next, answered;  // after each move of Black, and after the answers to `better`
+    for (int i = 0; i < moves.size; ++i) {
+        next.push_back(after(node, {moves.moves[i]}));
+        if (w.mainLine && moves.moves[i] == d8e8) continue;
+        add(next.back(), w.score, -5000, -1);  // -1: `known`
+        MoveList answers;
+        generateLegal(next.back(), answers);
+        for (int j = 0; j < answers.size; ++j) {
+            const Position pos = after(next.back(), {answers.moves[j]});
+            const bool isBetter = toText(moves.moves[i]) == w.better;
+            add(pos, -w.score, 5000, isBetter ? 10 : 100);  // no more than needed, so that a search would replace it
+            if (isBetter) answered.push_back(pos);
+        }
+    }
+    for (int white = 0; white < 8; ++white)
+        for (int black = 0; black < 6; ++black)
+            for (const Color toMove : {White, Black}) {
+                const Position pos = workshop(white, black, toMove);
+                add(pos, 5000, 5000, 100);
+                MoveList others;
+                generateLegal(pos, others);
+                for (int i = 0; i < others.size; ++i) add(after(pos, {others.moves[i]}), 5000, 5000, 100);
+            }
+
+    std::vector<int> asked(next.size(), -1);
+    std::string end;
+    int nodeDepth = 0;
+    for (int known = 0; known < w.rootDepth; ++known) {
+        const auto engine = std::make_unique<Engine>(w.features);
+        Table& table = engine->table;
+        auto textsOf = [&](const std::vector<Position>& positions) {
+            std::vector<std::string> texts;
+            for (const Position& pos : positions) texts.push_back(text(table.probe(pos.key(), 0)));
+            return texts;
+        };
+        std::vector<std::string> before, answersBefore;
+        auto plantAll = [&](bool last) {
+            table.clear();
+            for (const Planted& p : planted) plant(table, p.pos, p.score, p.eval, p.depth < 0 ? known : p.depth, p.m);
+            for (int i = 0; last && i < moves.size; ++i)
+                if (toText(moves.moves[i]) == w.better)
+                    plant(table, next[std::size_t(i)], -5000, -5000, w.betterDepth);
+            before = textsOf(next);
+            answersBefore = textsOf(answered);
+        };
+        plantAll(false);
+        Limits limits;
+        limits.depth = w.rootDepth;
+        const std::atomic<bool> stop = false;
+        const SearchResult result = engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+            if (info.depth < w.rootDepth) plantAll(info.depth == w.rootDepth - 1);
+        });
+        CHECK(toText(result.best) == "d1e1");
+        CHECK(result.score == 0);
+        const std::vector<std::string> now = textsOf(next);
+        for (std::size_t i = 0; i < next.size(); ++i)
+            if (asked[i] < 0 && now[i] == before[i]) asked[i] = known;
+        const TableHit hit = table.probe(node.key(), 0).value();
+        nodeDepth = hit.depth;
+        end = "of " + std::to_string(hit.depth) + ", " + std::to_string(hit.score);
+        if (textsOf(answered) != answersBefore) end += ", answers searched";
+    }
+    std::string found;
+    for (const int depth : asked) found += (depth < 0 ? "-" : std::to_string(nodeDepth - 1 - depth)) + " ";
+    return found + end;
+}
+
+TEST_CASE("late move reduction: which moves of a node get less depth, and how much") {
+    // Black's moves: g7h6, f5d4, f5h4, f5h6, h8h7 (all captures), f5d6, h8d8, h8e8, h8f8, h8g8, c8b8, c8d8.
+    // Tried in this order: c8b8 from Table, 4 good captures, c8d8 which has some history, the rook and knight moves,
+    // and h8h7. With 9 left, the sixth move gets 0.8 + ln 9 * ln 6 / 2.3 = 2.51 less, and the eleventh 3.09.
+    CHECK(reductions({.rootDepth = 14}) == "0 0 0 0 0 2 2 2 2 3 0 2 of 9, -5000");
+    CHECK(reductions({.rootDepth = 15}) == "0 0 0 0 0 2 2 2 3 3 0 2 of 10, -5000");
+    // As a killer, h8f8 is the sixth move, and gets one less.
+    CHECK(reductions({.rootDepth = 12, .killer = true}) == "0 0 0 0 0 2 2 2 1 2 0 2 of 8, -5000");
+    // It ends the sibling node at every depth. In a longer search its history gets above 8192, for one less again.
+    CHECK(reductions({.rootDepth = 17, .killer = true}) == "0 0 0 0 0 3 2 3 0 3 0 3 of 13, -5000");
+    // On the main line it is one less for all. The moves are the same, but for d8c8, a killer, and d8e8 at the end.
+    CHECK(reductions({.rootDepth = 12, .mainLine = true}) == "0 0 0 0 0 1 1 2 2 0 - of 11, 0");
+    CHECK(reductions({.rootDepth = 12, .score = Mate - 20}) == "0 0 0 0 0 0 0 0 0 0 0 0 of 7, -30979");
+    CHECK(reductions({.rootDepth = 12, .features = TableAndZeroWindow}) == "0 0 0 0 0 0 0 0 0 0 0 0 of 9, -5000");
+}
+
+TEST_CASE("late move reduction: every way out of check gets the same depth") {
+    // Six king moves, all quiet. The extension makes up for the half-move.
+    const Position root = fromFen("8/5k1p/p7/8/P3K3/8/4r2P/8 w - - 1 16");
+    const auto engine = std::make_unique<Engine>(Features{});
+    searchTo(*engine, 5, root);
+    MoveList moves;
+    generateLegal(root, moves);
+    REQUIRE(moves.size == 6);
+    for (int i = 0; i < moves.size; ++i) {
+        CAPTURE(toText(moves.moves[i]));
+        const auto hit = engine->table.probe(after(root, {moves.moves[i]}).key(), 1);
+        REQUIRE(hit.has_value());
+        CHECK(hit->depth == 5);
+    }
+}
+
+TEST_CASE("late move reduction: a move that is better with less depth is searched with all of it") {
+    // Then it is as bad as the others. On the main line, that is known before the window is opened for it.
+    CHECK(reductions({.rootDepth = 12, .better = "h8g8", .betterDepth = 4}) == "0 0 0 0 0 2 2 2 2 - 0 2 of 7, -5000");
+    CHECK(reductions({.rootDepth = 12, .mainLine = true, .better = "h8g8", .betterDepth = 8}) ==
+          "0 0 0 0 0 1 1 2 - 0 - of 11, 0");
 }
 
 // Over a minute under asan until later shortcuts make the search smaller.
