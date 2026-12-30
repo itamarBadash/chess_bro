@@ -673,7 +673,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 | [x] 4.13 | A | 12 Futility | `shortcuts.h` | Condition function; never the first move | 4.3 | `Add futility pruning` |
 | [x] 4.14 | B | 13 Exchange pruning | `shortcuts.h` | Condition function, quiet and noisy | 4.6b | `Prune losing exchanges` |
 | [x] 4.15 | A | 14 Internal reduction | `shortcuts.h` | Condition function | 4.2 | `Reduce when no best move is known` |
-| [ ] 4.16 | B | 15 Improving | `shortcuts.h` | Condition function, including the first 2 plies and after a check, where there is no earlier value | 4.9, 4.12 | `Prune less when improving` |
+| [x] 4.16 | B | 15 Improving | `shortcuts.h` | Condition function, including the first 2 plies and after a check, where there is no earlier value | 4.9, 4.12 | `Prune less when improving` |
 | [ ] 4.17 | A | 16 Continuation history | `moveorder` | LLD 13, test 3 for this table; skipped after a pass | 4.5 | `Add continuation history` |
 | [ ] 4.18 | B | 17 Singular extension | `shortcuts.h` | Condition function; the LLD 9 mate tests at depth 10, so that it really runs; test 6 | 4.2, 4.7 | `Extend singular moves` |
 | [ ] 4.19 | A | 18 Time by stability | `shortcuts.h` | Factor for changed, steady and in between; never above the hard limit | 4.2 | `Use more time when the best move changes` |
