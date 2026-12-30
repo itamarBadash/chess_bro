@@ -67,6 +67,12 @@ inline int depthAfterQuiet(int depth, int moveNumber, bool mainLine, bool killer
     return std::clamp(depth - 1 - less, 1, depth - 1);
 }
 
+// Late move pruning: after this many quiet moves, the other quiet ones are hardly worth a look. `best` is a mate score
+// too while nothing was searched, so the first move is never skipped, and a side that gets mated tries everything.
+constexpr bool tooLate(int depth, int quietsSearched, int best) {
+    return depth <= 5 && quietsSearched >= 4 + depth * depth && !isMate(best);
+}
+
 struct Window {
     int alpha, beta;
     bool operator==(const Window&) const = default;

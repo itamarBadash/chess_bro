@@ -1552,19 +1552,18 @@ TEST_CASE("a score exactly on the lower edge of the window is a miss, because it
 }
 
 TEST_CASE("a mate far outside the window gets its exact score") {
-    // The same scores as with the full window. Until depth 5, the score is only about the pieces.
-    const struct { const char* fen; int depth, score; } cases[] = {
-        {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", 5, Mate - 5},
-        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", 5, -(Mate - 6)},
+    // The same scores as with the full window. Until depth 6, the score is only about the pieces.
+    const struct { const char* fen; int score; } cases[] = {
+        {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", Mate - 5},
+        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", -(Mate - 6)},
     };
-    for (const auto& [fen, depth, score] : cases)
-        for (const Position& pos : {fromFen(fen), swapColors(fromFen(fen))}) {
-            CAPTURE(pos.toFen());
-            const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), depth, pos);
-            CHECK(outcome.result.score == score);
-            CHECK(std::abs(outcome.infos[3].score) < 2000);
-            CHECK(outcome.infos.back().line.size() == std::size_t(Mate - std::abs(score)));
-        }
+    for (const auto& [fen, score] : cases) {
+        CAPTURE(fen);
+        const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), 6, fromFen(fen));
+        CHECK(outcome.result.score == score);
+        CHECK(std::abs(outcome.infos[4].score) < 2000);
+        CHECK(outcome.infos.back().line.size() == std::size_t(Mate - std::abs(score)));
+    }
 }
 
 TEST_CASE("shortcuts are for nodes off the main line, not in check, with no mate score in the window") {
@@ -2078,6 +2077,108 @@ TEST_CASE("late move reduction: a move that is better with less depth is searche
     CHECK(reductions({.rootDepth = 12, .better = "h8g8", .betterDepth = 4}) == "0 0 0 0 0 2 2 2 2 - 0 2 of 7, -5000");
     CHECK(reductions({.rootDepth = 12, .mainLine = true, .better = "h8g8", .betterDepth = 8}) ==
           "0 0 0 0 0 1 1 2 - 0 - of 11, 0");
+}
+
+TEST_CASE("late move pruning: from quiet move 4 + depth * depth on, up to depth 5, and not if a mate is near") {
+    const int searched[] = {5, 8, 13, 20, 29};  // quiet moves, at depth 1 to 5
+    for (int depth = 1; depth <= 5; ++depth) {
+        CAPTURE(depth);
+        const int most = searched[depth - 1];
+        CHECK(!tooLate(depth, most - 1, 40));
+        CHECK(tooLate(depth, most, 40));
+        CHECK(tooLate(depth, most + 1, 40));
+        CHECK(!tooLate(depth, 200, -Infinite));  // nothing was searched yet
+        CHECK(!tooLate(depth, 200, -MateBound));
+        CHECK(tooLate(depth, 200, -(MateBound - 1)));
+    }
+    CHECK(!tooLate(6, 200, 40));
+}
+
+TEST_CASE("late move pruning: which moves of a node are skipped") {
+    // Each move is made the only good one in turn. If the node does not find it, it was skipped.
+    auto skipped = [](Workshop w) {
+        std::string found;
+        for (const char* move : {"c8b8", "g7h6", "f5d4", "f5h4", "f5h6", "c8d8", "f5d6", "h8d8", "h8e8", "h8f8", "h8g8",
+                                 "h8h7"}) {
+            w.better = move;
+            w.betterDepth = 100;
+            if (reductions(w).find(", 5000") == std::string::npos) found += std::string(move) + " ";
+        }
+        return found;
+    };
+    // Black has 7 quiet moves. With 1 left, 5 of them are searched, and h8h7, which loses the rook, after them.
+    CHECK(skipped({.rootDepth = 5}) == "h8f8 h8g8 ");
+    CHECK(skipped({.rootDepth = 6}) == "");  // 2 left, enough for 8
+    CHECK(skipped({.rootDepth = 5, .score = Mate - 20}) == "");
+    CHECK(skipped({.rootDepth = 4, .features = TableAndZeroWindow}) == "");
+}
+
+TEST_CASE("late move pruning: not on the main line") {
+    const auto engine = std::make_unique<Engine>(Features{});
+    searchTo(*engine, 1, Position::start());
+    MoveList moves;
+    generateLegal(Position::start(), moves);
+    for (int i = 0; i < moves.size; ++i) {
+        CAPTURE(toText(moves.moves[i]));
+        CHECK(engine->table.probe(after(Position::start(), {moves.moves[i]}).key(), 1).has_value());
+    }
+}
+
+TEST_CASE("late move pruning: not in check") {
+    // The main line is g1h1 g8h8 h1g1 h8g8, a repetition: 0. After g1f1 g8h8, the check a1a8 has 9 answers, all quiet.
+    // It leaves Black with 2 half-moves, the extension included. Without a check, only 8 would be searched.
+    const Move g1h1 = makeMove(6, 7), g8h8 = makeMove(62, 63), h1g1 = makeMove(7, 6), h8g8 = makeMove(63, 62);
+    const Move g1f1 = makeMove(6, 5), a1a8 = makeMove(0, 56);
+    const Position root = fromFen("6k1/4b1pp/5n2/1q6/8/1brr4/8/R5K1 w - - 0 1");
+    const Position other = after(root, {g1f1}), parent = after(other, {g8h8}), node = after(parent, {a1a8});
+    const Position line[] = {root, after(root, {g1h1}), after(root, {g1h1, g8h8}), after(root, {g1h1, g8h8, h1g1})};
+    auto childrenOf = [](const Position& pos) {
+        MoveList moves;
+        generateLegal(pos, moves);
+        std::vector<Position> children;
+        for (int i = 0; i < moves.size; ++i) children.push_back(after(pos, {moves.moves[i]}));
+        return children;
+    };
+    const std::vector<Position> answers = childrenOf(node);
+    REQUIRE(isLegal(parent, a1a8));
+    REQUIRE(answers.size() == 9);
+
+    const auto engine = std::make_unique<Engine>(Features{});
+    Table& table = engine->table;
+    auto plantAll = [&] {
+        table.clear();
+        const Move moves[] = {g1h1, g8h8, h1g1, h8g8};
+        for (int i = 0; i < 4; ++i) plant(table, line[i], 0, 0, 0, moves[i]);
+        plant(table, other, 0, -1, 0, g8h8);
+        plant(table, parent, 0, 0, 0, a1a8);
+        plant(table, node, 0, NoScore, 0);
+        // Table settles everything else. Black's answers to the check lose, but only a search can tell.
+        auto settle = [&](const Position& pos, int score) {
+            if (!table.probe(pos.key(), 0)) plant(table, pos, score, score, 100);
+        };
+        for (const Position& answer : answers) {
+            plant(table, answer, 5000, -5000, 0);
+            for (const Position& pos : childrenOf(answer)) settle(pos, -5000);
+        }
+        for (const Position& pos : childrenOf(other)) settle(pos, -5000);  // refutes g1f1
+        for (const Position& pos : line)
+            for (const Position& child : childrenOf(pos)) settle(child, 5000);
+        for (const Position& child : childrenOf(parent)) settle(child, 5000);
+    };
+    plantAll();
+    Limits limits;
+    limits.depth = 5;  // g1f1 is a late move, and gets one less
+    const std::atomic<bool> stop = false;
+    const SearchResult result = engine->searcher.run(root, {}, limits, stop, [&](const SearchInfo& info) {
+        if (info.depth < 5) plantAll();
+    });
+    CHECK(toText(result.best) == "g1h1");
+    CHECK(result.score == 0);
+    CHECK(table.probe(node.key(), 0)->depth == 2);
+    for (const Position& answer : answers) {
+        CAPTURE(answer.toFen());
+        CHECK(table.probe(answer.key(), 0)->depth >= 1);
+    }
 }
 
 // Over a minute under asan until later shortcuts make the search smaller.

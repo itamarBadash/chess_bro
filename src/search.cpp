@@ -184,11 +184,12 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     int best = -Infinite;
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
+        const bool quiet = !isNoisy(pos, m);
+        if (shortcuts && quiet && tooLate(depth, quiets.size, best)) continue;  // losing captures may still come
         Position next = pos;
         if (!next.play(m)) continue;
         frames[ply].current = m;
         ++moveNumber;
-        const bool quiet = !isNoisy(pos, m);
         // After the first legal move, a window of one point is enough to see that a move is not better. If it is
         // better, and does not end this node, the full window finds its real score. That never happens if our own
         // window is one point wide. A late quiet move gets less depth at first, and all of it if it is better.
