@@ -49,6 +49,7 @@ struct Frame {
     Move line[MaxPly + 1];  // best line from here
     int lineLength;
     Move current;     // being searched here, or "no move" for a pass
+    Piece piece;      // that `current` moves
     int staticEval;   // for the side to move, or NoScore in check
     Move killers[2];  // the last two quiet moves that ended a node at this half-move, newest first
 };
@@ -62,12 +63,16 @@ public:
     void newGame();  // clears move-ordering memory
 
 private:
+    friend struct Inside;  // for tests
     int search(const Position& pos, int depth, int alpha, int beta, int ply);
     int quiesce(const Position& pos, int alpha, int beta, int ply);
     std::int64_t elapsedMs() const;
     void enterNode(const Position& pos, int ply);
     bool isDraw(const Position& pos, int ply) const;
     void recordMove(Move m, int ply);  // the best line is now `m`, then the best line after it
+    // How well quiet moves did after the move `back` half-moves before this node. Null if that was a pass, or before
+    // the root.
+    FollowUps* followUps(int ply, int back);
     // Remembers that the last of these quiet moves just ended a node, and that the ones before it did not.
     void recordCutoff(const Position& pos, const MoveList& quiets, int depth, int ply);
     std::optional<TableHit> probe(const Position& pos, int ply) const;
@@ -78,6 +83,7 @@ private:
     const Features features;
     Frame frames[MaxPly + 1];         // one per half-move
     History history{};                // kept from search to search, until newGame()
+    ContinuationHistory continuation{};  // this too
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root
     int rootIndex;                    // where the root is in `keys`
     Move rootBest;                    // from the previous depth, to try first

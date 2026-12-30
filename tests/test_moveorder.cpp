@@ -36,7 +36,7 @@ constexpr History NoHistory{};
 static MoveList pickAll(const Position& pos, MoveList moves, Move first = {}, const Move (&killers)[2] = {},
                         const History& history = NoHistory) {
     int scores[256];
-    scoreMoves(pos, moves, first, killers, history, scores);
+    scoreMoves(pos, moves, first, killers, history, {}, scores);
     for (int i = 0; i < moves.size; ++i) pickMove(moves, scores, i);
     return moves;
 }
@@ -81,7 +81,7 @@ TEST_CASE("equal moves and quiet moves keep the order they were generated in") {
         CAPTURE(pos.toFen());
         const MoveList moves = generated(pos, Gen::All);
         int scores[256];
-        scoreMoves(pos, moves, Move{}, {}, NoHistory, scores);
+        scoreMoves(pos, moves, Move{}, {}, NoHistory, {}, scores);
         std::vector<int> order(std::size_t(moves.size));
         std::iota(order.begin(), order.end(), 0);
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
@@ -133,7 +133,7 @@ TEST_CASE("the order is: the move to try first, noisy moves, the two killers, ot
     CHECK(toText(pickAll(pos, moves, {}, {exd5, a1a2})) == "e4d5 a1a2 e4e5 a1b1 a1b2");
 
     int scores[256];
-    scoreMoves(pos, moves, a1b1, {a1b2, a1a2}, NoHistory, scores);
+    scoreMoves(pos, moves, a1b1, {a1b2, a1a2}, NoHistory, {}, scores);
     auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
     CHECK(scoreOf(a1b1) == 1 << 30);
     CHECK(scoreOf(exd5) == (1 << 28) + 16 * 100);
@@ -160,7 +160,7 @@ TEST_CASE("other quiet moves are in the order of their history, all of them afte
     CHECK(toText(pickAll(pos, moves, {}, {e4e5, a1a2}, history)) == "e4d5 e4e5 a1a2 a1b2 a1b1");
     CHECK(toText(pickAll(pos, moves, a1a2, {e4e5, {}}, history)) == "a1a2 e4d5 e4e5 a1b2 a1b1");
     int scores[256];
-    scoreMoves(pos, moves, {}, {}, history, scores);
+    scoreMoves(pos, moves, {}, {}, history, {}, scores);
     auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
     CHECK(scoreOf(a1b2) == 16384);
     CHECK(scoreOf(a1a2) == -16384);
@@ -195,11 +195,63 @@ TEST_CASE("the whole order: Table move, good noisy moves, killers, history, losi
     CHECK(order(h3g2).starts_with(" h3g2" + start));
 
     int scores[256];
-    scoreMoves(pos, moves, {}, {}, history, scores);
+    scoreMoves(pos, moves, {}, {}, history, {}, scores);
     auto scoreOf = [&](Move m) { return scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]; };
     CHECK(scoreOf(makeMove(23, 30)) == (1 << 28) + 16 * 300 - Bishop);
     CHECK(scoreOf(d3d5) == -(1 << 28) + 16 * 100 - Rook);
     CHECK(scoreOf(makeMove(49, 57, Promotion, Queen)) == -(1 << 28) + 16 * 800);
+}
+
+TEST_CASE("continuation history is added to history, for the last move and for the one before it") {
+    const Position pos = fromFen("6k1/2P4p/8/3p4/4P3/8/8/K6R w - - 0 1");
+    const MoveList moves = generated(pos, Gen::All);
+    const Move a1b1 = makeMove(0, 1), a1a2 = makeMove(0, 8), a1b2 = makeMove(0, 9), h1b1 = makeMove(7, 1),
+               c7c8n = makeMove(50, 58, Promotion, Knight);
+    const Piece king = makePiece(White, King), rook = makePiece(White, Rook), pawn = makePiece(White, Pawn);
+    History history{};
+    history[White][0][8] = 10;
+    FollowUps last{}, beforeIt{};
+    last[king][1] = 7;
+    last[king][9] = 3;
+    last[pawn][58] = 5;  // a promotion counts for the pawn
+    last[makePiece(White, Knight)][58] = 1000;
+    last[makePiece(Black, King)][1] = 1000;
+    beforeIt[king][1] = 4;
+    beforeIt[king][8] = -20;
+    beforeIt[rook][1] = 6;
+    auto scoresWith = [&](const FollowUps* a, const FollowUps* b) {
+        int scores[256];
+        scoreMoves(pos, moves, {}, {}, history, {a, b}, scores);
+        std::vector<int> found;
+        for (const Move m : {a1b1, a1a2, a1b2, h1b1, c7c8n})
+            found.push_back(scores[std::find(moves.moves, moves.moves + moves.size, m) - moves.moves]);
+        return found;
+    };
+    CHECK(scoresWith(nullptr, nullptr) == std::vector{0, 10, 0, 0, 0});
+    CHECK(scoresWith(&last, nullptr) == std::vector{7, 10, 3, 0, 5});
+    CHECK(scoresWith(nullptr, &beforeIt) == std::vector{4, -10, 0, 6, 0});
+    CHECK(scoresWith(&last, &beforeIt) == std::vector{11, -10, 3, 6, 5});
+
+    // At the limits, other quiet moves still come after the killers and before the captures that lose material.
+    auto order = [&](int limit) {
+        for (auto& from : history[White])
+            for (std::int16_t& value : from) value = std::int16_t(limit);
+        for (FollowUps* part : {&last, &beforeIt})
+            for (auto& to : *part)
+                for (std::int16_t& value : to) value = std::int16_t(limit);
+        int scores[256];
+        scoreMoves(pos, moves, {}, {a1b1, a1a2}, history, {&last, &beforeIt}, scores);
+        CHECK(scores[std::find(moves.moves, moves.moves + moves.size, a1b2) - moves.moves] == 3 * limit);
+        MoveList sorted = moves;
+        std::string text;
+        for (int i = 0; i < sorted.size; ++i) text += toText(pickMove(sorted, scores, i)) + ' ';
+        return text;
+    };
+    for (const int limit : {-16384, 16384}) {
+        CAPTURE(limit);
+        CHECK(order(limit).find(" e4d5 a1b1 a1a2 ") != std::string::npos);
+        CHECK(order(limit).ends_with(" h1h7 "));
+    }
 }
 
 TEST_CASE("the history bonus grows with depth up to 1600") {

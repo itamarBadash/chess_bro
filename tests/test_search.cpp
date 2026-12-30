@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
@@ -27,6 +28,17 @@
 using namespace cb;
 
 TEST_SUITE_BEGIN("search");
+
+// Some tests look at what a Searcher remembers.
+struct cb::Inside {
+    static Frame& frame(Searcher& s, int ply) { return s.frames[ply]; }
+    static std::uint64_t key(const Searcher& s, int ply) { return s.keys[std::size_t(s.rootIndex + ply)]; }
+    static ContinuationHistory& continuation(Searcher& s) { return s.continuation; }
+    static void recordCutoff(Searcher& s, const Position& pos, const MoveList& quiets, int depth, int ply) {
+        s.recordCutoff(pos, quiets, depth, ply);
+    }
+    static const FollowUps* followUps(Searcher& s, int ply, int back) { return s.followUps(ply, back); }
+};
 
 static Position fromFen(std::string_view fen) {
     std::string error;
@@ -1235,6 +1247,173 @@ TEST_CASE("history is halved at the start of each search") {
     CHECK(searches == 8);
 }
 
+TEST_CASE("continuation history: which entries a cutoff changes") {
+    // e1g1 and b7b8n fail, and then a1a2 ends the node. Castling counts for the king, and b7b8n for the pawn.
+    const Position root = fromFen("r3k2r/1P4P1/8/8/8/8/1p4p1/R3K2R w KQkq - 0 1");
+    struct Entry { PieceType type; Square to; int sign; };
+    const Entry entries[] = {{King, 6, -1}, {Pawn, 57, -1}, {Rook, 8, 1}};
+    for (const Color us : {White, Black}) {
+        const int flip = us == White ? 0 : 56;
+        const Position pos = us == White ? root : swapColors(root);
+        MoveList quiets;
+        quiets.add(makeMove(4 ^ flip, 6 ^ flip, Castling));
+        quiets.add(makeMove(49 ^ flip, 57 ^ flip, Promotion, Knight));
+        quiets.add(makeMove(0 ^ flip, 8 ^ flip));
+        const Color them = opposite(us);
+        for (const int ply : {0, 1, 2, 3, 50})
+            for (const bool passBefore : {false, true})  // 2 back, and `passLast` is 1 back
+                for (const bool passLast : {false, true}) {
+                    CAPTURE(us);
+                    CAPTURE(ply);
+                    CAPTURE(passBefore);
+                    CAPTURE(passLast);
+                    const auto engine = std::make_unique<Engine>();
+                    Searcher& s = engine->searcher;
+                    if (ply >= 1) {
+                        Inside::frame(s, ply - 1).current = passLast ? Move{} : makeMove(10, 27);
+                        Inside::frame(s, ply - 1).piece = makePiece(them, Bishop);
+                    }
+                    if (ply >= 2) {
+                        Inside::frame(s, ply - 2).current = passBefore ? Move{} : makeMove(12, 45);
+                        Inside::frame(s, ply - 2).piece = makePiece(us, Queen);
+                    }
+                    const auto expected = std::make_unique<ContinuationHistory[]>(1);
+                    for (int time = 0; time < 2; ++time) {
+                        Inside::recordCutoff(s, pos, quiets, 3, ply);
+                        for (const auto& [type, to, sign] : entries) {
+                            const Piece piece = makePiece(us, type);
+                            if (ply >= 1 && !passLast)
+                                updateHistory(expected[0][makePiece(them, Bishop)][27][piece][to ^ flip], 450 * sign);
+                            if (ply >= 2 && !passBefore)
+                                updateHistory(expected[0][makePiece(us, Queen)][45][piece][to ^ flip], 450 * sign);
+                        }
+                    }
+                    CHECK(std::memcmp(expected.get(), Inside::continuation(s), sizeof(ContinuationHistory)) == 0);
+                    // The move order reads the same two places.
+                    const bool none[] = {ply < 1 || passLast, ply < 2 || passBefore};
+                    CHECK((Inside::followUps(s, ply, 1) == nullptr) == none[0]);
+                    CHECK((Inside::followUps(s, ply, 2) == nullptr) == none[1]);
+                }
+    }
+}
+
+TEST_CASE("continuation history: the search notes every move that it searches, and the piece") {
+    // Stops searches at many places. The first two half-moves there must be the ones that were noted. (Deeper ones may
+    // be left from an earlier line.) Quiescence notes nothing, so only quiet moves and passes are looked at.
+    int seen[2] = {}, passes = 0, positions = 0;
+    const auto engine = std::make_unique<Engine>(Features{});
+    Searcher& s = engine->searcher;
+    playRandomGames([&](const Position&, Move, const Position& root) {
+        if (++positions % 40 != 0) return;
+        for (const std::uint64_t nodes : {300, 1000, 1700, 3100}) {
+            Limits limits;
+            limits.nodes = nodes;
+            limits.depth = 12;
+            if (searchWith(*engine, root, limits).result.nodes != nodes) return;  // the game is over
+            Position pos = root;
+            for (int ply = 0; ply < 2; ++ply) {
+                const std::uint64_t key = Inside::key(s, ply + 1);
+                const Frame& frame = Inside::frame(s, ply);
+                Position passed = pos;
+                if (!pos.inCheck()) passed.playNull();
+                if (!pos.inCheck() && passed.key() == key) {
+                    REQUIRE(frame.current == Move{});
+                    ++passes;
+                    pos = passed;
+                    continue;
+                }
+                MoveList moves;
+                generateLegal(pos, moves);
+                const Move* const m = std::find_if(moves.moves, moves.moves + moves.size, [&](Move other) {
+                    return after(pos, {other}).key() == key;
+                });
+                if (m == moves.moves + moves.size) break;  // from an earlier line
+                if (!pos.inCheck() && !isNoisy(pos, *m)) {
+                    CAPTURE(ply);
+                    REQUIRE(frame.current == *m);
+                    REQUIRE(frame.piece == pos.pieceOn(m->from()));
+                    ++seen[ply];
+                }
+                pos = after(pos, {*m});
+            }
+        }
+    });
+    for (const int count : seen) CHECK(count > 50);
+    CHECK(passes > 0);
+}
+
+TEST_CASE("continuation history: a node tries first what did well after the last two moves") {
+    // Every line of 3 half-moves reaches the 50-move draw, and the first one tried is kept.
+    const Position root = fromFen("8/p7/P6k/8/8/2K5/8/8 w - - 97 90");
+    const Piece king = makePiece(White, King), theirKing = makePiece(Black, King);
+    auto lineAfter = [&](const std::function<void(ContinuationHistory&)>& set) {
+        const auto engine = std::make_unique<Engine>();
+        set(Inside::continuation(engine->searcher));
+        return searchTo(*engine, 3, root).infos.back().line;
+    };
+    const std::vector<Move> usual = lineAfter([](ContinuationHistory&) {});
+    REQUIRE(usual.size() == 3);
+    MoveList moves;
+    generateLegal(after(root, {usual[0], usual[1]}), moves);
+    std::vector<Square> others;  // of the third move
+    for (int i = 0; i < moves.size; ++i)
+        if (moves.moves[i] != usual[2]) others.push_back(moves.moves[i].to());
+    REQUIRE(others.size() >= 3);
+    const Square a = others[0], b = others[1], c = others[2], before = usual[0].to(), last = usual[1].to();
+    auto third = [&](const std::function<void(ContinuationHistory&)>& set) {
+        const std::vector<Move> line = lineAfter(set);
+        CHECK(line[0] == usual[0]);
+        CHECK(line[1] == usual[1]);
+        return line[2].to();
+    };
+    CHECK(third([&](ContinuationHistory& h) { h[theirKing][last][king][b] = 8000; }) == b);
+    CHECK(third([&](ContinuationHistory& h) { h[king][before][king][b] = 8000; }) == b);
+    CHECK(third([&](ContinuationHistory& h) {
+        h[theirKing][last][king][a] = 8000;
+        h[king][before][king][b] = 8000;
+        h[theirKing][last][king][c] = h[king][before][king][c] = 5000;
+    }) == c);
+    // Not after another move, or another piece
+    CHECK(third([&](ContinuationHistory& h) {
+        for (int piece = 0; piece < 12; ++piece)
+            for (Square to = 0; to < 64; ++to)
+                if (!(piece == theirKing && to == last) && !(piece == king && to == before))
+                    h[piece][to][king][b] = 8000;
+    }) == usual[2].to());
+}
+
+TEST_CASE("continuation history is halved at the start of each search, and cleared by a new game") {
+    const auto engine = std::make_unique<Engine>();
+    ContinuationHistory& history = Inside::continuation(engine->searcher);
+    history[0][0][0][0] = 1001;
+    history[11][63][11][63] = -1001;
+    history[3][20][8][41] = 1;
+    searchTo(*engine, 1, Position::start());
+    CHECK(history[0][0][0][0] == 500);
+    CHECK(history[11][63][11][63] == -500);
+    CHECK(history[3][20][8][41] == 0);
+    engine->searcher.newGame();
+    const auto empty = std::make_unique<ContinuationHistory[]>(1);
+    CHECK(std::memcmp(empty.get(), history, sizeof history) == 0);
+}
+
+TEST_CASE("after a new game, the same searches in the same Searcher visit the same positions") {
+    const auto engine = std::make_unique<Engine>(Features{});
+    auto total = [&] {
+        engine->table.clear();
+        std::uint64_t nodes = 0;
+        int positions = 0;
+        playRandomGames([&](const Position&, Move, const Position& pos) {
+            if (++positions % 200 == 0) nodes += searchTo(*engine, 5, pos).result.nodes;
+        });
+        return nodes;
+    };
+    const std::uint64_t first = total();
+    CHECK(total() != first);
+    engine->searcher.newGame();
+    CHECK(total() == first);
+}
+
 TEST_CASE("quiescence orders the ways out of check by history") {
     // The check on a6 saves White, who is a rook down. Every answer reaches the 50-move draw, and the first is kept.
     const Position pos = fromFen("8/8/7k/8/8/1K6/6rr/R7 w - - 98 90");
@@ -1246,6 +1425,10 @@ TEST_CASE("quiescence orders the ways out of check by history") {
         CHECK(toText(line[0]) == "a1a6");
         return toText(line[1]);
     };
+    CHECK(answer() != "h6h7");
+    // It does not look at continuation history.
+    for (auto& to : Inside::continuation(engine->searcher))
+        for (auto& followUps : to) followUps[makePiece(Black, King)][55] = 16384;
     CHECK(answer() != "h6h7");
     refutations({{90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}, {90, 90, 90, 0}}, *engine);
     CHECK(answer() == "h6h7");
@@ -1536,16 +1719,16 @@ TEST_CASE("the root is searched again if its score is outside the window, and on
 }
 
 TEST_CASE("a mate far outside the window gets its exact score") {
-    // The same scores as with the full window. Until depth 6, the score is only about the pieces.
-    const struct { const char* fen; int score; } cases[] = {
-        {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", Mate - 5},
-        {"8/8/8/8/3RR1K1/8/8/5k2 b - - 0 1", -(Mate - 6)},
+    // The same scores as with the full window. Until the last depth, the score is only about the pieces.
+    const struct { const char* fen; int depth, score; } cases[] = {
+        {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", 6, Mate - 5},
+        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", 7, -(Mate - 6)},
     };
-    for (const auto& [fen, score] : cases) {
+    for (const auto& [fen, depth, score] : cases) {
         CAPTURE(fen);
-        const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), 6, fromFen(fen));
+        const Outcome outcome = searchTo(*std::make_unique<Engine>(Features{}), depth, fromFen(fen));
         CHECK(outcome.result.score == score);
-        CHECK(std::abs(outcome.infos[4].score) < 2000);
+        CHECK(std::abs(outcome.infos[std::size_t(depth) - 2].score) < 2000);
         CHECK(outcome.infos.back().line.size() == std::size_t(Mate - std::abs(score)));
     }
 }
@@ -2088,6 +2271,7 @@ struct Workshop {
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
     int betterDepth = 0;
     Features features = {};
+    int continuation = 0;  // the continuation history of every move after every move, before the search
 };
 
 // How much less depth than usual each of Black's moves gets, or "-" if Table never settles it. Every position after
@@ -2158,6 +2342,9 @@ static std::string reductions(const Workshop& w) {
     int nodeDepth = 0;
     for (int known = 0; known < w.rootDepth; ++known) {
         const auto engine = std::make_unique<Engine>(w.features);
+        for (auto& to : Inside::continuation(engine->searcher))
+            for (auto& followUps : to)
+                for (auto& piece : followUps) std::fill_n(piece, 64, std::int16_t(w.continuation));
         Table& table = engine->table;
         auto textsOf = [&](const std::vector<Position>& positions) {
             std::vector<std::string> texts;
@@ -2204,6 +2391,8 @@ TEST_CASE("late move reduction: which moves of a node get less depth, and how mu
     // less bad. With 9 left, the sixth move gets 0.8 + ln 9 * ln 6 / 2.3 = 2.51 less, and the eleventh 3.09.
     CHECK(reductions({.rootDepth = 14}) == "0 0 0 0 0 2 2 2 3 2 0 2 of 9, -5000");
     CHECK(reductions({.rootDepth = 15}) == "0 0 0 0 0 2 2 3 3 2 0 2 of 10, -5000");
+    // Continuation history does not count. If it did, 8192 after the halving would give one less for all.
+    CHECK(reductions({.rootDepth = 14, .continuation = 16384}) == reductions({.rootDepth = 14}));
     // As a killer, h8f8 is the sixth move, and gets one less.
     CHECK(reductions({.rootDepth = 12, .killer = true}) == "0 0 0 0 0 2 2 2 1 2 0 2 of 8, -5000");
     // It ends the sibling node at every depth. In a longer search its history gets above 8192, for one less again.

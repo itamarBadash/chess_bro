@@ -54,6 +54,10 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     for (auto& side : history)
         for (auto& from : side)
             for (std::int16_t& value : from) value /= 2;
+    for (auto& piece : continuation)
+        for (auto& to : piece)
+            for (auto& nextPiece : to)
+                for (std::int16_t& value : nextPiece) value /= 2;
     MoveList legal;
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
@@ -80,7 +84,10 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     return result;
 }
 
-void Searcher::newGame() { std::memset(history, 0, sizeof history); }
+void Searcher::newGame() {
+    std::memset(history, 0, sizeof history);
+    std::memset(continuation, 0, sizeof continuation);
+}
 
 std::int64_t Searcher::elapsedMs() const {
     using namespace std::chrono;
@@ -121,6 +128,12 @@ void Searcher::recordMove(Move m, int ply) {
     frame.lineLength = child.lineLength + 1;
 }
 
+FollowUps* Searcher::followUps(int ply, int back) {
+    if (ply < back) return nullptr;
+    const Frame& earlier = frames[ply - back];
+    return earlier.current == Move{} ? nullptr : &continuation[earlier.piece][earlier.current.to()];
+}
+
 void Searcher::recordCutoff(const Position& pos, const MoveList& quiets, int depth, int ply) {
     const Move best = quiets.moves[quiets.size - 1];
     Move(&killers)[2] = frames[ply].killers;
@@ -132,6 +145,8 @@ void Searcher::recordCutoff(const Position& pos, const MoveList& quiets, int dep
         const Move m = quiets.moves[i];
         const int bonus = m == best ? historyBonus(depth) : -historyBonus(depth);
         updateHistory(history[pos.sideToMove()][m.from()][m.to()], bonus);
+        for (FollowUps* part : {followUps(ply, 1), followUps(ply, 2)})
+            if (part) updateHistory((*part)[pos.pieceOn(m.from())][m.to()], bonus);
     }
 }
 
@@ -183,7 +198,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     int scores[256];
     const Move first = ply == 0 && rootBest != Move{} ? rootBest : known;
     const Move(&killers)[2] = frames[ply].killers;
-    scoreMoves(pos, moves, first, killers, history, scores);
+    scoreMoves(pos, moves, first, killers, history, {followUps(ply, 1), followUps(ply, 2)}, scores);
     MoveList quiets;  // searched so far
     int moveNumber = 0;
     int best = -Infinite;
@@ -197,6 +212,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         Position next = pos;
         if (!next.play(m)) continue;
         frames[ply].current = m;
+        frames[ply].piece = pos.pieceOn(m.from());
         ++moveNumber;
         // After the first legal move, a window of one point is enough to see that a move is not better. If it is
         // better, and does not end this node, the full window finds its real score. That never happens if our own
@@ -264,7 +280,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     MoveList moves;
     generate(pos, inCheck ? Gen::All : Gen::Noisy, moves);
     int scores[256];
-    scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, history, scores);
+    scoreMoves(pos, moves, hit ? hit->move : Move{}, {}, history, {}, scores);
     for (int i = 0; i < moves.size; ++i) {
         const Move m = pickMove(moves, scores, i);
         // Only noisy moves that lose material are left. One that Table suggests came first, and was searched.
