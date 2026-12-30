@@ -784,8 +784,8 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 | 11 | **Late move pruning** | Skip very late quiet moves | `depth <= 5`, after `4 + depth * depth` quiet moves |
 | 12 | **Futility** | Skip quiet moves when far behind | `depth <= 6` and `eval + 120 + 90 * depth <= alpha`, never for the first move |
 | 13 | **Exchange pruning** | Skip moves that lose material | `depth <= 6`; quiet with SEE below `-50 * depth`, or noisy below `-20 * depth * depth` |
-| 14 | **Internal reduction** | No known best move, so spend less | `depth >= 4` and no Table move: `depth - 1`. Also on the main line |
-| 15 | **Improving** | Prune more when our position is getting worse | `improving` = `eval` is above ours 2 plies ago. In 8, use `depth - 1` if improving. In 11, halve the count if not |
+| 14 | **Internal reduction** | No known best move, so spend less | `depth >= 4` and no Table move (no entry, or one without a move): `depth - 1`. Also on the main line, but never at the root. An open `beta` does not count as a mate score here. Rows 8 and 9 still use the full depth. Table stores the reduced one |
+| 15 | **Improving** | Prune more when our position is getting worse | `improving` = `eval` is above ours 2 plies ago, or that one is not known (the first 2 plies, or we were in check). In 8, use `depth - 1` if improving. In 11, halve the count if not |
 | 16 | **Continuation history** | History that also considers the previous move | See below |
 | 17 | **Singular extension** | One move is much better than the rest, so look deeper | See below |
 | 18 | **Time by stability** | Think longer when the best move keeps changing | Soft limit × 1.4 if the best move changed at this depth, × 0.75 if unchanged for 4 depths. Never above hard |
