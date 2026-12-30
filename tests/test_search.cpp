@@ -1299,7 +1299,8 @@ TEST_CASE("continuation history: which entries a cutoff changes") {
 
 TEST_CASE("continuation history: the search notes every move that it searches, and the piece") {
     // Stops searches at many places. The first two half-moves there must be the ones that were noted. (Deeper ones may
-    // be left from an earlier line.) Quiescence notes nothing, so only quiet moves and passes are looked at.
+    // be left from an earlier line.) Quiescence notes nothing, but it never starts at the root. So after the root, only
+    // quiet moves and passes are looked at.
     int seen[2] = {}, passes = 0, positions = 0;
     const auto engine = std::make_unique<Engine>(Features{});
     Searcher& s = engine->searcher;
@@ -1328,7 +1329,7 @@ TEST_CASE("continuation history: the search notes every move that it searches, a
                     return after(pos, {other}).key() == key;
                 });
                 if (m == moves.moves + moves.size) break;  // from an earlier line
-                if (!pos.inCheck() && !isNoisy(pos, *m)) {
+                if (ply == 0 || (!pos.inCheck() && !isNoisy(pos, *m))) {
                     CAPTURE(ply);
                     REQUIRE(frame.current == *m);
                     REQUIRE(frame.piece == pos.pieceOn(m->from()));
