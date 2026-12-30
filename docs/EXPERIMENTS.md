@@ -18,3 +18,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-29 | 2f38a3f | 7ff8cc9 | 0..5 | 4618 | +12.9 ± 8.3 | pass | 6127296 | Row 5: Exchange evaluation. Mistakes: new 194, old 192 of 300. Paused after 694 games, from 21:55 to 22:34, while the laptop was unplugged |
 | 2026-12-30 | 60e5ade | 0b909c4 | 0..5 | 1658 | +29.8 ± 13.2 | pass | 8629627 | Row 6: Check extension. Mistakes: new 177, old 194 of 300. The laptop ran at about half its usual speed at the start |
 | 2026-12-30 | d1fa8b8 | 6f2a8ea | 0..5 | 4216 | +10.7 ± 7.3 | pass | 8610742 | Row 7: Aspiration window. Mistakes: new 176, old 177 of 300. The laptop ran at about half its usual speed at the start |
+| 2026-12-30 | 64165f1 | d8ca489 | 0..5 | 446 | +153.4 ± 28.1 | pass | 1890772 | Row 8: Reverse futility. Mistakes: new 159, old 176 of 300 |
