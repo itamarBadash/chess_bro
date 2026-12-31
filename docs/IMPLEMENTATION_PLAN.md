@@ -205,7 +205,7 @@ A lock file makes this automatic. Everyone uses it for anything heavier than rea
 
 | Job | Command starts with |
 |---|---|
-| Builds, tests, sanitizers, mutation runs, data generation, training | `flock -n -s /tmp/chess_bro.lock taskset -c 0-9` |
+| Builds, tests, sanitizers, data generation, training. `tools/check.sh` and `tools/mutate.sh` do this themselves | `flock -n -s /tmp/chess_bro.lock taskset -c 0-9` |
 | Matches, games against itself, speed measurements | `flock -x /tmp/chess_bro.lock` |
 
 The first kind can share the machine. The second waits until it is alone, and then keeps everyone else out. If a shared command is refused, a match is running: carry on reading and writing, and try later. Only the lead runs the second kind, one job at a time.
