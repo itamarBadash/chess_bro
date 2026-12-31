@@ -702,6 +702,14 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 - **Done when:** every failed row has either a logged retry or one line here saying why it gets none.
 - **Commit:** as for the row itself
 
+**Row 18, time by stability: gets a retry.** Its numbers were badly chosen. It lost with -3.5 ± 6.2 Elo over 5,876 games (2026-12-31).
+
+- The best move had been steady far more often than it had just changed, so the row mostly saved time. In the first 10 moves after the book it thought 13% less, and searched 0.34 half-moves less deeply. At the end of a game it had 30% of its clock left, against 20% without the row.
+- So the match tested "think less" more than "think when it matters".
+- Retry with × 8/5 after a change and × 9/10 when steady. Worked out from the search times of 300 positions, these keep the average thinking time about the same: 119 ms against 120 with 2 seconds on the clock, and 183 against 181 with 4 seconds. The old numbers gave 109 and 164.
+
+No other row failed.
+
 ### [ ] 4.21 Close stage 4
 
 - **Who:** Dev A takes `search`, Dev B takes `moveorder` (and `table`, if needed). The lead runs the rest.

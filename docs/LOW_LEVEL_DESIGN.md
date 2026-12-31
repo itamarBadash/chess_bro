@@ -788,7 +788,7 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 | 15 | **Improving** | Prune more when our position is getting worse | `improving` = `eval` is above ours 2 plies ago, or that one is not known (the first 2 plies, or we were in check). In 8, use `depth - 1` if improving. In 11, halve the count if not |
 | 16 | **Continuation history** | History that also considers the previous move | See below |
 | 17 | **Singular extension** | One move is much better than the rest, so look deeper | See below |
-| 18 | **Time by stability** | Think longer when the best move keeps changing | Soft limit × 1.4 if the best move changed at this depth, × 0.75 if unchanged for 4 depths. Never above hard |
+| 18 | **Time by stability** | Think longer when the best move keeps changing | Soft limit × 1.6 if the best move changed at this depth, × 0.9 if unchanged for 4 depths. Never above hard. **Not in yet:** it lost its match with 1.4 and 0.75, and gets one retry (plan, task 4.20) |
 
 ### Move order after all of these
 
@@ -830,11 +830,11 @@ It uses the same frame, so its best line must be cleared before the outer search
 
 **Time by stability.** Only depths that finished count. After each one, compare its best move with that of the depth before:
 
-- Different: soft limit × 7/5.
-- The same, and this has now been so for at least 4 depths in a row: soft limit × 3/4.
+- Different: soft limit × 8/5.
+- The same, and this has now been so for at least 4 depths in a row: soft limit × 9/10.
 - Otherwise, and at depth 1, which has nothing to compare with: the soft limit as it is.
 
-The factor always applies to the original soft limit, so factors never pile up. The result is never above the hard limit, which itself never changes. It is only for a game clock. With `movetime` nothing changes, because the app asked for all of that time. Searches limited by depth or nodes stay exactly the same, and so does the bench total. `Features::shortcuts` does not switch it off.
+The factor always applies to the original soft limit, so factors never pile up. The result is never above the hard limit, which itself never changes. It is only for a game clock. With `movetime` nothing changes, because the app asked for all of that time. With both, the factor applies to the clock's soft limit, and then the smaller limit counts. A soft limit of 1 ms can round down to 0, which only means that the search stops after that depth. Searches limited by depth or nodes stay exactly the same, and so does the bench total. `Features::shortcuts` does not switch it off.
 
 **Tests**
 
