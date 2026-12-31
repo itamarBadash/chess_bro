@@ -51,7 +51,7 @@ TEST_CASE("bench adds up all its positions") {
     Table table(1);
     std::uint64_t both = 0;
     for (const char* fen : {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                            "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"})
+                            "3r2k1/pp3pp1/2p1n2p/4P3/1P3P2/P3B1P1/6KP/3R4 w - - 0 28"})
         both += std::make_unique<Searcher>(table)
                     ->run(Position::fromFen(fen, error).value(), {}, limits, stop, [](const SearchInfo&) {})
                     .nodes;

@@ -20,11 +20,11 @@ constexpr const char* Positions[] = {
     "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3",
     "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 2 5",
     "4rrk1/pp3ppp/2p5/3q4/3P4/2P2Q2/PP3PPP/4RRK1 w - - 0 20",
-    "2r3k1/5ppp/p3p3/1p1bP3/3N4/P3P3/1P3PPP/2R3K1 w - - 0 25",
+    "2rq1rk1/pb1nbppp/1p2pn2/2pp4/2PP4/1PN1PN2/PB2BPPP/2RQ1RK1 w - - 0 11",
     "8/8/4kpp1/3p4/3P1PP1/4K3/8/8 w - - 0 40",
     "8/5k2/3p4/1p1Pp3/pP2Pp2/P4P2/8/6K1 b - - 0 1",
     "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1",
-    "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
+    "3r2k1/pp3pp1/2p1n2p/4P3/1P3P2/P3B1P1/6KP/3R4 w - - 0 28",
 };
 
 std::uint64_t bench(int depth, Table& table, Output& out) {
