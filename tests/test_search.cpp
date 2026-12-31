@@ -1685,6 +1685,19 @@ TEST_CASE("the root's depth is the depth that is being searched, not the last on
     }
 }
 
+TEST_CASE("quiescence stops at 128 half-moves too") {
+    // One half-move earlier, White still takes the queen.
+    const Position pos = fromFen("7k/8/8/3q4/4P3/8/8/K7 w - - 0 1");
+    const auto engine = std::make_unique<Engine>();
+    for (const int ply : {MaxPly - 1, MaxPly}) {
+        CAPTURE(ply);
+        Inside::prepare(engine->searcher, MaxPly - 1);
+        const int score = Inside::search(engine->searcher, pos, 0, -Infinite, Infinite, ply);
+        CHECK((score == evaluate(pos)) == (ply == MaxPly));
+        CHECK(Inside::nodes(engine->searcher) == (ply == MaxPly ? 1 : 2));
+    }
+}
+
 TEST_CASE("the first window at the root is 25 to each side of the last score, from depth 5") {
     CHECK(firstWindow(4, 100) == FullWindow);
     CHECK(firstWindow(5, 100) == Window{75, 125});
@@ -2318,6 +2331,7 @@ struct Workshop {
     bool noMove = false;      // Table has no move for that node, which costs it one half-move from depth 4 on
     std::string better = "";  // but at the last depth Table says that this one wins for Black, if this is enough:
     int betterDepth = 0;
+    int betterScore = 5000;  // what it wins
     Features features = {};
     int continuation = 0;  // the continuation history of every move after every move, before the search
 };
@@ -2405,7 +2419,7 @@ static std::string reductions(const Workshop& w) {
             for (const Planted& p : planted) plant(table, p.pos, p.score, p.eval, p.depth < 0 ? known : p.depth, p.m);
             for (int i = 0; last && i < moves.size; ++i)
                 if (toText(moves.moves[i]) == w.better)
-                    plant(table, next[std::size_t(i)], -5000, -5000, w.betterDepth);
+                    plant(table, next[std::size_t(i)], -w.betterScore, -5000, w.betterDepth);
             before = textsOf(next);
             answersBefore = textsOf(answered);
         };
@@ -2474,6 +2488,9 @@ TEST_CASE("late move reduction: a move that is better with less depth is searche
     CHECK(reductions({.rootDepth = 12, .better = "h8g8", .betterDepth = 4}) == "0 0 0 0 0 2 2 2 2 - 0 2 of 7, -5000");
     CHECK(reductions({.rootDepth = 12, .mainLine = true, .better = "h8g8", .betterDepth = 8}) ==
           "0 0 0 0 0 1 2 2 - 0 - of 11, 0");
+    // Black already has -1. A move that only gets the same is not better, so what Table has for h8g8 is always enough.
+    CHECK(reductions({.rootDepth = 12, .better = "h8g8", .betterDepth = 4, .betterScore = -1}) ==
+          "0 0 0 0 0 2 2 2 2 6 0 2 of 7, -1");
 }
 
 TEST_CASE("late move pruning: after 4 + depth * depth quiet moves, or half if not improving, up to depth 5") {
