@@ -38,6 +38,7 @@ struct cb::Inside {
         s.recordCutoff(pos, quiets, depth, ply);
     }
     static const FollowUps* followUps(Searcher& s, int ply, int back) { return s.followUps(ply, back); }
+    static std::uint64_t nodes(const Searcher& s) { return s.nodes; }
     // As if a search had just started, so that search() can be called for any node.
     static void prepare(Searcher& s, int rootDepth,
                         std::uint64_t nodeLimit = std::numeric_limits<std::uint64_t>::max()) {
@@ -56,7 +57,6 @@ struct cb::Inside {
             frame.staticEval = NoScore;
         }
     }
-    static std::uint64_t nodes(const Searcher& s) { return s.nodes; }
     static int search(Searcher& s, const Position& pos, int depth, int alpha, int beta, int ply, Move without = {}) {
         return s.search(pos, depth, alpha, beta, ply, without);
     }
@@ -715,7 +715,7 @@ TEST_CASE("exact position counts with zero-window search") {
         // e3e4 with its answer, a1b1 twice as it is better, a1a2 once as it is equal, a1b2 twice.
         {"8/8/8/4k3/8/4P3/8/K7 w - - 0 1", {8}},
         // At depth 1, h8g8 is searched twice. Depth 2 takes 7 more: the root, h8g8 and its 3 answers, a5a6 and the
-        // answer that refutes it. Depth 3 takes more if a move that ends a node is searched twice.
+        // answer that refutes it. Depth 3 takes more if a move that is better than beta is searched twice.
         {"7K/8/7k/P7/8/8/8/8 w - - 0 1", {4, 11, 43}},
     };
     for (const auto& [fen, totals] : cases) {
@@ -1069,6 +1069,31 @@ static void checkStoppedSearches(Features features) {
 TEST_CASE("a stopped search stores nothing for the nodes it did not finish") {
     checkStoppedSearches(OnlyTable);
     checkStoppedSearches(TableAndZeroWindow);
+}
+
+TEST_CASE("killers of two half-moves with the same side to move are separate") {
+    // Every move reaches the 50-move draw, and the first one tried is kept.
+    const Position pos = fromFen("8/p7/P6k/8/8/1K6/8/8 b - - 99 90");
+    const Move h6h7 = makeMove(47, 55);
+    const auto engine = std::make_unique<Engine>();
+    Searcher& s = engine->searcher;
+    auto firstAt = [&](int ply) {
+        CHECK(Inside::search(s, pos, 1, -Infinite, Infinite, ply) == 0);
+        return toText(Inside::frame(s, ply).line[0]);
+    };
+    Inside::prepare(s, 5);
+    MoveList quiets;
+    quiets.add(h6h7);
+    Inside::recordCutoff(s, pos, quiets, 1, 3);
+    CHECK(Inside::frame(s, 3).killers[0] == h6h7);
+    CHECK(Inside::frame(s, 1).killers[0] == Move{});
+    s.newGame();  // forgets the history, which would hide the difference
+    for (const int ply : {1, 3}) {
+        Inside::prepare(s, 5);
+        Inside::frame(s, ply).killers[0] = h6h7;
+        CHECK(firstAt(ply) == "h6h7");
+        CHECK(firstAt(4 - ply) == "h6g5");
+    }
 }
 
 TEST_CASE("the move from Table is tried first") {
@@ -2551,11 +2576,13 @@ static bool allSearched(Table& table, const Position& pos) {
 }
 
 TEST_CASE("late move pruning, futility and exchange pruning: not on the main line") {
-    // In the second position, e4d5 wins the queen, and White is far behind before it.
+    // In the second position, e4d5 wins the queen, and White is far behind before it. The window has no mate scores.
     for (const Position& root : {Position::start(), fromFen("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1")}) {
         CAPTURE(root.toFen());
         const auto engine = std::make_unique<Engine>(Features{});
-        searchTo(*engine, 1, root);
+        Inside::prepare(engine->searcher, 5);
+        const int score = Inside::search(engine->searcher, root, 1, -500, 500, 1);
+        CHECK(std::abs(score) < 500);
         CHECK(allSearched(engine->table, root));
     }
 }
@@ -2637,6 +2664,21 @@ TEST_CASE("exchange pruning: which moves of a node are skipped") {
     CHECK(reductions({.rootDepth = 9}) == "0 0 0 0 0 2 1 2 2 3 0 1 of 4, -5000");
     CHECK(skipped({.rootDepth = 6, .score = Mate - 20}) == "");
     CHECK(skipped({.rootDepth = 5, .features = TableAndZeroWindow}) == "");
+}
+
+TEST_CASE("exchange pruning: killers too") {
+    // e1e5 loses the rook for nothing. It is tried second, after the move from Table.
+    const Position pos = fromFen("7k/8/3p4/8/8/8/8/K3R3 w - - 0 1");
+    const Move a1b1 = makeMove(0, 1), e1e5 = makeMove(4, 36);
+    for (const Features features : {TableAndZeroWindow, Features{}}) {
+        const auto engine = std::make_unique<Engine>(features);
+        plant(engine->table, pos, 0, evaluate(pos), 0, a1b1);
+        Inside::prepare(engine->searcher, 5);
+        Inside::frame(engine->searcher, 1).killers[0] = e1e5;
+        const int alpha = evaluate(pos) + 100;  // no move reaches this, but it is close enough for futility
+        CHECK(Inside::search(engine->searcher, pos, 1, alpha, alpha + 1, 1) <= alpha);
+        CHECK(engine->table.probe(after(pos, {e1e5}).key(), 0).has_value() == !features.shortcuts);
+    }
 }
 
 TEST_CASE("exchange pruning: not on the main line") {
@@ -2853,7 +2895,7 @@ static Looked look(const Lone& w, Move without = {}, int withoutDepth = 0) {
     plant(table, w.pos, w.score, w.pos.inCheck() ? NoScore : w.eval, w.hitDepth, w.known, w.bound);
     MoveList moves;
     generateLegal(w.pos, moves);
-    REQUIRE(isLegal(w.pos, w.known));
+    REQUIRE((w.known == Move{} || isLegal(w.pos, w.known)));
     const int childDepth = (without == Move{} ? w.depth : withoutDepth) - 1 - w.less;
     for (int i = 0; i < moves.size; ++i) {
         const Position next = after(w.pos, {moves.moves[i]});
@@ -2884,6 +2926,20 @@ static Position twoMoves() { return corridor(1, 2, White); }
 constexpr Move B1a1 = makeMove(1, 0), B1c1 = makeMove(1, 2), A8a7 = makeMove(56, 48);
 static const char* const TwoAnswers = "k6R/8/8/8/8/8/8/K7 b - - 0 1",
                  *const OneAnswer = "k6R/8/P7/8/8/8/8/K7 b - - 0 1";
+
+TEST_CASE("a late move that gets exactly beta is not searched again") {
+    // Three positions: the node, and the ones after b1a1 and b1c1.
+    const Looked found = look({.pos = twoMoves(), .known = B1a1, .alpha = 33, .beta = 34, .others = 34, .score = 20,
+                               .features = TableAndZeroWindow});
+    CHECK(found.result == 34);
+    CHECK(Inside::nodes(found.engine->searcher) == 3);
+}
+
+TEST_CASE("internal reduction: the history gets the bonus for the reduced depth") {
+    const Looked found = look({.pos = twoMoves(), .known = Move{}, .alpha = 33, .beta = 34, .others = 40});
+    CHECK(text(found.engine->table.probe(twoMoves().key(), 0)) == "b1a1, at least 40, eval -1, depth 7");
+    CHECK((*Inside::followUps(found.engine->searcher, 1, 1))[makePiece(White, King)][B1a1.to()] == historyBonus(7));
+}
 
 TEST_CASE("singular extension: the Table move gets one more if no other comes near it, and only that move") {
     // White's window is from 60 to 61, so both moves are searched.

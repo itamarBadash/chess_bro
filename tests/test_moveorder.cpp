@@ -328,6 +328,8 @@ TEST_CASE("exchange evaluation: cases worked out by hand") {
         {"4k3/8/2np4/4p3/8/3N4/8/K3R3 w - - 0 1", "d3e5", -200, "white stops, as its rook would be lost"},
         // Least valuable first: black must take with the pawn, not with the queen
         {"3q3k/8/4p3/3p4/8/8/3R4/K2R4 w - - 0 1", "d2d5", -400, "the pawn takes, and the queen covers it"},
+        // Black takes with the knight and stops there. If it took with the bishop, ours on e2 could take back
+        {"r3k2r/p2p1pb1/1npqpnp1/2QPN3/1p2P3/2Nb3p/PPPBBPPP/R3K2R w KQkq - 0 4", "e5c4", -300, "knight before bishop"},
         // Kings
         {"8/8/3k4/4p3/8/8/8/K3R3 w - - 0 1", "e1e5", -400, "the king takes back"},
         {"8/8/3k4/4p3/8/8/4R3/K3R3 w - - 0 1", "e2e5", 100, "the king cannot take a covered rook"},
