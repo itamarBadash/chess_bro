@@ -25,7 +25,8 @@ grep -qF "/include/$part\\.h" "$MULL_CONFIG" || die "mull.yml has no 'include/.*
 cmake --build build/mull --clean-first --target tests || die "build failed"
 
 # --no-cache: otherwise a mutant killed once counts as killed even after its test is gone.
+# --timeout: for one run of the suite, in ms. The suite `search` takes 21 seconds, and Mull allows 3.
 status=0
-mull-runner-21 --no-cache build/mull/tests -- --test-suite="$part" 2>&1 | tee build/mull/mutate.log || status=$?
+mull-runner-21 --no-cache --timeout 60000 build/mull/tests -- --test-suite="$part" 2>&1 | tee build/mull/mutate.log || status=$?
 grep -q "Mutation score: [0-9]" build/mull/mutate.log || die "no result, see the output above"
 exit "$status"
