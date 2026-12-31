@@ -15,6 +15,10 @@ grep -qsF "TEST_SUITE_BEGIN(\"$part\")" tests/*.cpp || die "no test suite '$part
 
 [[ -r mull.yml ]] || die "cannot read mull.yml"
 
+# Held until the script and everything it started have ended.
+exec 9>> /tmp/chess_bro.lock || die "cannot open /tmp/chess_bro.lock"
+flock -n -s 9 || die "refused: a match or a speed measurement holds /tmp/chess_bro.lock. Try again later"
+
 # Mull picks the files while compiling, so it needs its own config and a clean build.
 cmake --preset mull || die "configuring failed"
 export MULL_CONFIG=$PWD/build/mull/mull.yml
@@ -26,7 +30,8 @@ cmake --build build/mull --clean-first --target tests || die "build failed"
 
 # --no-cache: otherwise a mutant killed once counts as killed even after its test is gone.
 # --timeout: for one run of the suite, in ms. The suite `search` takes 21 seconds, and Mull allows 3.
+# -aa=1: stop at the first failed check. The rest of the suite can become very slow, and one failure is enough.
 status=0
-mull-runner-21 --no-cache --timeout 60000 build/mull/tests -- --test-suite="$part" 2>&1 | tee build/mull/mutate.log || status=$?
+mull-runner-21 --no-cache --timeout 60000 build/mull/tests -- --test-suite="$part" -aa=1 2>&1 | tee build/mull/mutate.log || status=$?
 grep -q "Mutation score: [0-9]" build/mull/mutate.log || die "no result, see the output above"
 exit "$status"

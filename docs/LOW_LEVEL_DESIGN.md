@@ -1085,7 +1085,7 @@ excludePaths:
   - src/main\.cpp
 ```
 
-`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache build/mull/tests -- --test-suite=PART`. Mull picks files at compile time, so the script writes its own config, with only `src/PART.cpp` and `include/PART.h`, and points `MULL_CONFIG` to it.
+`tools/mutate.sh PART` does a clean `mull` build of only that part's files, then runs `mull-runner-21 --no-cache --timeout 60000 build/mull/tests -- --test-suite=PART -aa=1`. `-aa=1` stops a run at its first failed check, which cuts the run on `search` from 27 minutes to 10. The script takes the shared lock itself, like `check.sh`. Mull picks files at compile time, so the script writes its own config, with only `src/PART.cpp` and `include/PART.h`, and points `MULL_CONFIG` to it.
 
 - `--no-cache`: without it, old results are reused even after the tests change.
 - The `mull` build has no coverage data on purpose. With it, Mull skips code it thinks no test runs, and it is sometimes wrong. Without it, every mutant is run, and code that no test runs shows up as survivors.
