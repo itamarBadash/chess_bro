@@ -27,3 +27,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-30 | d5b60a6 | 7ebc85b | 0..5 | 3648 | +12.6 ± 8.1 | pass | 4361492 | Row 14: Internal reduction. Mistakes: new 116, old 116 of 300. Paused once at 2,282 games |
 | 2026-12-30 | 74817d8 | e431146 | 0..5 | 3142 | +14.9 ± 9.0 | pass | 3738096 | Row 15: Improving. Mistakes: new 110, old 116 of 300 |
 | 2026-12-30 | 7d3ffa4 | 459948f | 0..5 | 3170 | +14.1 ± 8.7 | pass | 3497824 | Row 16: Continuation history. Mistakes: new 105, old 110 of 300 |
+| 2026-12-30 | 3c2ec30 | dca6886 | 0..5 | 7806 | +7.2 ± 5.5 | pass | 3854043 | Row 17: Singular extension. Mistakes: new 114, old 105 of 300 |
