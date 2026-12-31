@@ -814,7 +814,7 @@ All moves are generated and scored together. Generating them in steps is faster,
 
 **Continuation history.** `int16_t cont[12][64][12][64]`: previous piece and target, then this piece and target, about 1.2 MB per thread. One table, used for the move 1 ply back and the move 2 plies back. Updated, halved, cleared and limited like history, and added to it for the move order. The late move reduction still uses `history` alone. Skipped where that earlier move was a pass or lies before the root. Quiescence does not use it. A promotion counts as the pawn that moved.
 
-**Singular extension.** When `ply > 0`, `depth >= 8`, the Table move has stored depth of at least `depth - 3`, its bound is `Lower` or `Exact`, and its score `s` is not a mate: search this node without that move at `(depth - 1) / 2` with a zero window just below `t = s - 2 * depth`. Below `t`: extend the Table move by 1. Otherwise, if `t >= beta`: return `t`. Total extensions follow the limit in rule 6. The extension also applies on the main line and in check. Returning `t` is a shortcut, so the general conditions above hold for it.
+**Singular extension.** When `ply > 0`, `depth >= 8`, the Table move has stored depth of at least `depth - 3`, its bound is `Lower` or `Exact`, and its score `s` is not a mate: search this node without that move at `(depth - 1) / 2` with a zero window just below `t = s - 2 * depth`. Below `t`: extend the Table move by 1. Otherwise, if `t >= beta`: return `t`. From `ply >= 2 * root depth` on, the whole row is skipped, as in rule 6. A node in check can get both extensions, so by arithmetic a line can reach about four times the root's depth. In practice it stayed close to it. The extension also applies on the main line and in check. Returning `t` is a shortcut, so the general conditions above hold for it.
 
 This comes after rows 8, 9 and 14, and before the moves are scored. `depth` here includes the check extension. The inner search is `search` at the same ply with one more argument, the move to leave out. It differs from a normal search in this:
 
@@ -827,6 +827,14 @@ This comes after rows 8, 9 and 14, and before the moves are scored. `depth` here
 - Killers and histories learn from it as usual.
 
 It uses the same frame, so its best line must be cleared before the outer search goes on. Otherwise a node where no move beats `alpha` would store a move from it.
+
+**Time by stability.** Only depths that finished count. After each one, compare its best move with that of the depth before:
+
+- Different: soft limit × 7/5.
+- The same, and this has now been so for at least 4 depths in a row: soft limit × 3/4.
+- Otherwise, and at depth 1, which has nothing to compare with: the soft limit as it is.
+
+The factor always applies to the original soft limit, so factors never pile up. The result is never above the hard limit, which itself never changes. It is only for a game clock. With `movetime` nothing changes, because the app asked for all of that time. Searches limited by depth or nodes stay exactly the same, and so does the bench total. `Features::shortcuts` does not switch it off.
 
 **Tests**
 
