@@ -676,7 +676,7 @@ Each is one commit on its own branch, then the match recipe. Starting formulas a
 | [x] 4.16 | B | 15 Improving | `shortcuts.h` | Condition function, including the first 2 plies and after a check, where there is no earlier value | 4.9, 4.12 | `Prune less when improving` |
 | [x] 4.17 | A | 16 Continuation history | `moveorder` | LLD 13, test 3 for this table; skipped after a pass | 4.5 | `Add continuation history` |
 | [x] 4.18 | B | 17 Singular extension | `shortcuts.h` | Condition function; the LLD 9 mate tests at depth 10, so that it really runs; test 6 | 4.2, 4.7 | `Extend singular moves` |
-| [ ] 4.19 | A | 18 Time by stability | `shortcuts.h` | Factor for changed, steady and in between; never above the hard limit | 4.2 | `Use more time when the best move changes` |
+| [failed] 4.19 | A | 18 Time by stability | `shortcuts.h` | Factor for changed, steady and in between; never above the hard limit | 4.2 | `Use more time when the best move changes` |
 
 The "condition function" is the small inline function in `shortcuts.h` that says whether a shortcut applies. These tests check that it is wired up correctly. Whether the numbers are good is a question for the match, so `shortcuts.h` gets no mutation run.
 
