@@ -21,7 +21,8 @@ inline void updateHistory(std::int16_t& value, int bonus) {
     value = std::int16_t(value + bonus - value * std::abs(bonus) / HistoryLimit);
 }
 
-// A line can only get about twice as long as the root's depth, so a series of checks ends.
+// So a series of checks ends: with check extensions alone, a line gets at most about twice as long as the root's depth.
+// Together with singular extensions, which can come in the same node, it can be about four times.
 constexpr bool mayExtend(int ply, int rootDepth) { return ply < 2 * rootDepth; }
 
 // The depth in check. Table has no room for a depth above MaxPly - 1.

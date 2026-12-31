@@ -39,12 +39,13 @@ struct cb::Inside {
     }
     static const FollowUps* followUps(Searcher& s, int ply, int back) { return s.followUps(ply, back); }
     // As if a search had just started, so that search() can be called for any node.
-    static void prepare(Searcher& s, int rootDepth) {
+    static void prepare(Searcher& s, int rootDepth,
+                        std::uint64_t nodeLimit = std::numeric_limits<std::uint64_t>::max()) {
         static const std::atomic<bool> stop = false;
         s.keys.assign(MaxPly + 1, 0);
         s.rootIndex = s.selDepth = 0;
         s.nodes = 0;
-        s.nodeLimit = std::numeric_limits<std::uint64_t>::max();
+        s.nodeLimit = nodeLimit;
         s.rootDepth = rootDepth;
         s.hardMs = std::numeric_limits<std::int64_t>::max();
         s.start = std::chrono::steady_clock::now();
@@ -55,6 +56,7 @@ struct cb::Inside {
             frame.staticEval = NoScore;
         }
     }
+    static std::uint64_t nodes(const Searcher& s) { return s.nodes; }
     static int search(Searcher& s, const Position& pos, int depth, int alpha, int beta, int ply, Move without = {}) {
         return s.search(pos, depth, alpha, beta, ply, without);
     }
@@ -2831,6 +2833,7 @@ struct Lone {
     int ply = 1;
     Features features = {};
     int less = 0;  // that much less depth in the entries after each move
+    std::uint64_t nodeLimit = std::numeric_limits<std::uint64_t>::max();
 };
 
 struct Looked {
@@ -2844,7 +2847,7 @@ static Looked look(const Lone& w, Move without = {}, int withoutDepth = 0) {
     Looked found{std::make_unique<Engine>(w.features), 0, false, ""};
     Table& table = found.engine->table;
     Searcher& s = found.engine->searcher;
-    Inside::prepare(s, 10);
+    Inside::prepare(s, 10, w.nodeLimit);
     Inside::frame(s, w.ply - 1).current = makeMove(8, 16);  // not a pass
     Inside::frame(s, w.ply - 1).piece = makePiece(opposite(w.pos.sideToMove()), Pawn);
     plant(table, w.pos, w.score, w.pos.inCheck() ? NoScore : w.eval, w.hitDepth, w.known, w.bound);
@@ -2956,6 +2959,33 @@ TEST_CASE("singular extension: two good moves end a node, but not on the main li
     CHECK(stored([](Lone& o) { o.alpha = o.eval = -MateBound, o.beta = -MateBound + 1; }));  // a mate score
     CHECK(!stored([](Lone& o) { o.alpha = o.eval = -MateBound + 1, o.beta = -MateBound + 2; }));
     CHECK(stored([](Lone& o) { o.pos = fromFen(TwoAnswers), o.known = A8a7; }));  // in check
+}
+
+TEST_CASE("singular extension: the depth of the search without the Table move") {
+    // It ends the node, as b1c1 is good enough too. With 8 left it has 3, so 2 after b1c1. With 9 left it has 4.
+    for (const int depth : {8, 9}) {
+        CAPTURE(depth);
+        Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 31, .beta = 32, .others = 40, .depth = depth, .hitDepth = 6};
+        w.less = 5;  // the entries have just enough
+        CHECK(look(w).more == "");
+        w.less = 6;
+        CHECK(look(w).more == "b1c1 ");
+        CHECK(!look(w).stored);
+    }
+}
+
+TEST_CASE("singular extension: a stop during the search without the Table move ends everything at once") {
+    // The node is the first position, the same without b1a1 the second, and those after b1c1 come next.
+    Lone w{.pos = twoMoves(), .known = B1a1, .alpha = 60, .beta = 61, .less = 6};
+    const std::uint64_t all = Inside::nodes(look(w).engine->searcher);
+    REQUIRE(all > 5);
+    for (w.nodeLimit = 1; w.nodeLimit <= all; ++w.nodeLimit) {
+        CAPTURE(w.nodeLimit);
+        const Looked found = look(w);
+        CHECK(Inside::nodes(found.engine->searcher) == w.nodeLimit);
+        CHECK(found.result == 0);
+        CHECK(!found.stored);
+    }
 }
 
 TEST_CASE("singular extension: the best line of the search without the Table move is forgotten") {
