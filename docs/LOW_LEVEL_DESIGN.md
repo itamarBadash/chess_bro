@@ -830,7 +830,7 @@ This comes after rows 8, 9 and 14, and before the moves are scored. `depth` here
 
 It uses the same frame, so its best line must be cleared before the outer search goes on. Otherwise a node where no move beats `alpha` would store a move from it.
 
-**Time by stability** (not in the engine, kept for a later attempt). Only depths that finished count. After each one, compare its best move with that of the depth before:
+**Time by stability** (not in the engine, kept as a record). Only depths that finished count. After each one, compare its best move with that of the depth before:
 
 - Different: soft limit × 8/5.
 - The same, and this has now been so for at least 4 depths in a row: soft limit × 9/10.
@@ -1009,8 +1009,8 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 - **Time (P):** at 1 million positions searched per second per core, about 3.3 million kept positions an hour with 10 processes, so 9 hours for round 1. Measure with a 10-minute run first.
 - **Disk:** about 75 bytes a line, so 100 million is about 7.5 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
 - **If a net loses:** first check test 7 in section 14 and the data by eye. Then try a result weight of 0.4, then twice the data. If round 1 still fails after these, use public Leela data, as DESIGN.md says.
-- **Stop** after two rounds in a row fail to gain.
-- After the first winning net, rescale the centipawn numbers in rules 8 and 12 in section 13, because the net's scores are on a slightly different scale. Multiply them by the average size of the net's score divided by that of the old evaluation, over 10,000 positions from round 1. This is one change with one match. Rule 13 counts only material, so it stays.
+- **Stop**, from round 3 on, after one round that fails to gain. If a second, always-on PC does the work instead of the laptop, stop after two in a row.
+- After the first winning net, rescale the centipawn numbers in rules 8 and 12 in section 13, because the net's scores are on a slightly different scale. Multiply them by the average size of the net's score divided by that of the old evaluation, over 10,000 positions from round 1. This is one change with one match. If the result is from 0.9 to 1.1, leave the numbers as they are and play no match. Rule 13 counts only material, so it stays.
 
 **Tests**
 

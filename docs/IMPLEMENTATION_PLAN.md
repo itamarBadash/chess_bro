@@ -611,7 +611,7 @@ A small set of positions where our engine went clearly wrong, so that we can see
 - **Files:** `tools/mistakes.py`, `tools/mistakes.txt`
 - **Tests first**, by hand: moves that need care (castling, promotion, en passant, two knights that can reach the same square); a three-line file where the right count is known; a program that crashes gives an error and not a count.
 - **Reading the count:** `main` starts near the worst possible count, because these positions were chosen where it failed. Any different build therefore fixes some of them by chance, so a small drop means nothing.
-- **Stage 5:** these positions may be used as starting positions for our own self-play games. Stockfish's scores and moves are **never** training targets: the net learns only from our own engine's games.
+- **Stage 5:** these positions are not used there: 300 are nothing next to the 30 million and more of each round. Stockfish's scores and moves are **never** training targets: the net learns only from our own engine's games.
 - **Laptop:** 2 cores for at most 2 hours, once. This is an estimate, not a measurement. Before the run, tell the user the cores and the time, and wait for a yes.
 - **Needs:** stage 3
 - **Done when:** the file is there, someone has looked over 20 of its positions, and the count for `main` is written here.
@@ -709,7 +709,7 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 - The best move had been steady far more often than it had just changed, so the row mostly saved time. In the first 10 moves after the book it thought 13% less, and searched 0.34 half-moves less deeply. At the end of a game it had 30% of its clock left, against 20% without the row.
 - So the match tested "think less" more than "think when it matters".
 - Retry with × 8/5 after a change and × 9/10 when steady. Worked out from the search times of 300 positions, these keep the average thinking time about the same: 119 ms against 120 with 2 seconds on the clock, and 183 against 181 with 4 seconds. The old numbers gave 109 and 164.
-- **Result: unclear**, +2.2 ± 3.2 Elo over the full 20,000 games (2027-01-01). Unclear counts as a fail (LLD 11), and a row gets only one retry, so it stays out. Both commits are kept on `try/stability-1` and `try/stability`. If it helps at all, then by very little, and 6.4 is the place to look again.
+- **Result: unclear**, +2.2 ± 3.2 Elo over the full 20,000 games (2027-01-01). Unclear counts as a fail (LLD 11), and a row gets only one retry, so it stays out. Both commits are kept on `try/stability-1` and `try/stability`. If it helps at all, then by very little, so 6.4 does not tune it either.
 
 No other row failed.
 
@@ -806,10 +806,10 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 ### [ ] 5.8 Refit two rules to the net's scale
 
 - **Who:** Dev B only.
-- **Does:** the numbers in rules 8 and 12 were chosen for the old evaluation. Take 10,000 positions from round 1, and score each with the old and new programs through `position fen` and `d`. Divide the average size of the new scores by that of the old. Multiply the centipawn numbers in rules 8 and 12 by the result, in one change. Rule 13 stays, because it counts only material. Delete round 1's text files after this task, not before.
+- **Does:** the numbers in rules 8 and 12 were chosen for the old evaluation. Take 10,000 positions from round 1, and score each with the old and new programs through `position fen` and `d`. Divide the average size of the new scores by that of the old. **If the result is from 0.9 to 1.1, stop here:** change nothing and play no match, because a match can hardly show such a small difference, and 6.4 tunes both rules anyway. Otherwise multiply the centipawn numbers in rules 8 and 12 by the result, in one change. Rule 13 stays, because it counts only material. Delete round 1's text files after this task, not before.
 - **Files:** `shortcuts.h`
 - **Needs:** 5.7
-- **Done when:** the match is logged. If it fails, keep the old numbers. Stage 6 tuning will visit them again.
+- **Done when:** the result is written here, and the match is logged if there was one. If it fails, keep the old numbers. Stage 6 tuning will visit them again.
 - **Commit:** `Scale pruning margins to the net`
 
 ### [ ] 5.9 Further rounds
@@ -823,13 +823,13 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 4. Match recipe. After a pass, delete the text files of that round.
 
 - **Needs:** 5.8
-- **Done when:** two rounds in a row have failed to gain.
+- **Done when:** one round from round 3 on has failed to gain. If round 2 fails, round 3 is still done. This holds while the laptop does the work, because one more round costs about 30 hours of data, the training and a match of up to 13 hours. If a second, always-on PC takes over, it is two rounds in a row again.
 - **Commit, per winning round:** `Add net from round N`
 
 ### [ ] 5.10 Close stage 5
 
 - **Who:** As 4.21, with Dev A also taking `nnue`.
-- **Does:** the same list as 4.21, with a mutation run on `nnue` in place of `table`. Add a match of the current version against the last commit before 5.7. The stage report is part of the list.
+- **Does:** the same list as 4.21, with `nnue` in place of `table`. Mutation runs only on parts whose code or tests changed since their last reviewed run. Add a match of the current version against the last commit before 5.7. The stage report is part of the list.
 - **Needs:** 5.9
 - **Done when:** all clean, and the net beats the hand-written evaluation clearly.
 - **Commit:** `Finish stage 5`
@@ -871,7 +871,7 @@ Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" 
 - **Who:** The lead runs the tuner. Dev B commits the values.
 Set up weather-factory outside the repo, at the commit in LLD 17. Then, for each group:
 
-1. Choose up to 12 related numbers. Suggested groups: pruning margins (rules 8, 12, 13); reductions and null move (9, 10, 11, 14); history and singular (4, 16, 17); time (18 and LLD 8).
+1. Choose up to 12 related numbers. Suggested groups: pruning margins (rules 8, 12, 13); reductions and null move (9, 10, 11, 14); time (LLD 8); and last, history and singular (4, 16, 17), because these rules gained only about 20, 14 and 7 Elo as a whole. Rule 18 is in no group: it is not in the engine.
 2. Run about 20,000 games, 10 at once. **About 13 hours.**
 3. Put the new values in one commit and use the match recipe.
 
@@ -896,7 +896,7 @@ The numbers in LLD 8 live in `timebudget.cpp`, so the tuner cannot reach them un
 ### [ ] 6.6 Close the project
 
 - **Who:** As 4.21, with both devs sharing the mutation runs.
-- **Does:** the same list as 4.21, plus mutation runs on every part that needs every survivor investigated. Play 400 games against Stockfish with one thread. The stage report is part of the list.
+- **Does:** the same list as 4.21, plus the parts that need every survivor investigated. Mutation runs only on parts whose code or tests changed since their last reviewed run. Play 400 games against Stockfish with one thread. The stage report is part of the list.
 - **Needs:** 6.4
 - **Done when:** DESIGN.md section 1, "The finished project can", is true line by line, and step 4 there is marked done.
 - **Commit:** `Finish stage 6`
