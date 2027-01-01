@@ -143,3 +143,91 @@ QA stayed within its number of calls every time, but three of the four short che
 - The restarts of WSL, open since stage 1, are explained: it shuts itself down shortly after the last program in it ends. A running match keeps it awake, so nothing had to change.
 
 \* From QA's checks of the single tasks, not repeated at the end of the stage.
+
+## Stage 4: getting stronger (1 January 2027)
+
+**What was built.** The engine now remembers positions it has already calculated, in a table of 16 MB (the `Hash` option changes the size). It tries the best moves first more often, looks further along lines that matter, and skips or shortens lines that almost certainly don't. That is 17 improvements, and each one went in alone and had to win a match against the version before it. There is also a collection of 300 positions where the engine of stage 3 went clearly wrong.
+
+**The matches**
+
+Each row is the new version against the one right before it, at 8 seconds plus 0.08 per move. "Mistakes" is how many of the 300 positions the new version still gets wrong. The version before the first row got 265 wrong.
+
+| Improvement | Games | Elo | Mistakes |
+|---|---|---|---|
+| Table of positions already calculated | 552 | +105.7 ± 25.1 | 229 |
+| Zero-window search | 534 | +112.4 ± 25.6 | 207 |
+| Killer moves | 968 | +55.8 ± 18.2 | 199 |
+| History of good quiet moves | 2,416 | +19.9 ± 10.6 | 192 |
+| Exchange evaluation | 4,618 | +12.9 ± 8.3 | 194 |
+| Check extension | 1,658 | +29.8 ± 13.2 | 177 |
+| Aspiration window | 4,216 | +10.7 ± 7.3 | 176 |
+| Reverse futility | 446 | +153.4 ± 28.1 | 159 |
+| Null move | 582 | +111.1 ± 24.7 | 144 |
+| Late move reduction | 508 | +129.5 ± 26.1 | 141 |
+| Late move pruning | 746 | +65.0 ± 19.3 | 123 |
+| Futility | 1,922 | +24.1 ± 11.8 | 118 |
+| Exchange pruning | 2,138 | +21.5 ± 11.1 | 116 |
+| Internal reduction | 3,648 | +12.6 ± 8.1 | 116 |
+| Improving | 3,142 | +14.9 ± 9.0 | 110 |
+| Continuation history | 3,170 | +14.1 ± 8.7 | 105 |
+| Singular extension | 7,806 | +7.2 ± 5.5 | 114 |
+| Time by stability: **not in the engine** | 5,876 | -3.5 ± 6.2, `fail` | 114 |
+| Time by stability, second try: **not in the engine** | 20,000 | +2.2 ± 3.2, `unclear` | 114 |
+
+The Elo numbers must not be added up. Gains against an almost equal copy of itself are larger than gains against other engines, and a match that stops as soon as the answer is clear tends to show too much. The match against Stockfish is the honest total.
+
+**How strong is it now?** About **2580, give or take 25**, on Stockfish's own scale. Stage 3 was about 2030 on the same scale, with the same time per move, so this stage gained about 550.
+
+| Match | Games | Result | Points to |
+|---|---|---|---|
+| Stockfish 17.1 at level 2500 | 400 | 243 wins, 124 losses, 33 draws (64.9%), +106.6 ± 34.7 Elo | 2607 |
+| Stockfish 17.1 at level 2700 | 400 | 108 wins, 260 losses, 32 draws (31.0%), -139.0 ± 34.4 Elo | 2561 |
+
+The number is the average of the two. The margins cover only luck in the games. As in stage 3, Stockfish's level numbers are only a rough match for human ratings, and these were fast games.
+
+**What was checked, and how**
+
+- **No broken games:** none of the 64,946 games in the table above, and none of the 800 against Stockfish, was lost on time, by an illegal move or by a crash.
+- **The search underneath is still correct:** with the table and all shortcuts switched off, it gives exactly the same score as a plain search.
+- **The tests themselves:** the mutation tool made 218 small breaks in the search and the move ordering, and the tests caught 212. The other six change nothing that matters, and each has a comment saying why: two differ only in one exact millisecond, and four not at all. The table was done in the same way right after it was written. *
+- **Independent checks:** QA checked every improvement before its match, with its own breaks and an overflow check. *
+- **Everything together:** `tools/check.sh --slow --windows` passes all 9 checks: 296 unit tests with and without the memory and undefined behaviour checks, the thread tests, all perft counts, and the Windows build. The Windows program gives the same `bench` total as Linux. The compliance check of `fastchess` passes.
+- **GitHub:** the check there, still untested in stage 3, works. It passed before each of the three backups made during the stage.
+
+**Numbers**
+
+| What | Stage 3 | Now |
+|---|---|---|
+| Test cases | 157 | 296 |
+| `bench` total | 1,715,701, depth 5 | 600,170, depth 10 and two new positions, so the two totals can't be compared |
+| Half-moves it looks ahead, median in the matches against Stockfish | 6 | 13 to 14 |
+| Clock left after 20 moves, median in the same matches (stage 3: only at level 1920) | 26% | 53% |
+| Positions a second, one core, both measured on 1 January 2027 | 6.1 million | 3.1 million. Each position now takes about twice the work, but far fewer are needed |
+
+**What was not done**
+
+- **The two clock matches (4.19b) were skipped by the user.** They were meant to stop the engine from spending its clock too fast, and it no longer does.
+- **Time by stability** failed once, got the one retry the plan allows with better numbers, and came out unclear after the full 20,000 games. Unclear counts as a fail. If it helps at all, then by very little.
+
+**Did the limits on QA help?**
+
+Yes. QA used 288 tool calls for the whole stage, before the closing check, against 339 in the much smaller stage 2. For the 17 matches where both were counted, QA used 219 calls and the devs 322, so 0.7 for each dev call, against 2.2 in stage 2. *
+
+QA failed two checks, and both were about the tests and not about the engine: a break in the code that the tests no longer noticed, and two old `bench` positions left in a test. One short check used 11 calls instead of 8. The supervisor was called once before the end of the stage, for the second failure, and limited the fix to the two positions.
+
+**Changes the user approved**
+
+- **A match ends after 20,000 games**, not 40,000. That is at most about 13 hours.
+- **All improvement matches after the first got one yes together**, on fixed terms: at most 10 cores, only after QA, only on mains power. The first match, the second try of time by stability, the pushes and the Stockfish match each needed their own yes.
+- **The mistake collection stays.** It is only for information, and the matches decide. It agreed with them most of the time, but not always: exchange evaluation and singular extension won their matches with a slightly worse count.
+
+**Left open**
+
+- **Running at half speed:** the laptop sometimes runs all programs at about half their usual speed, also during part of this stage's matches and at the start of the matches against Stockfish. The cause is not known. Both sides of a match are slowed equally, so no result is unfair, but games are then played with less thinking. The Stockfish number may be slightly off because of it.
+- **Sleep during a match:** the laptop slept for 15 hours near the end of the last match, because the app's keep-awake ends after 12 hours. The 10 games in progress went on and ended normally. The script that watches the charger now also keeps the laptop awake, but that has not yet been through a whole long match.
+- **The clock:** the engine now has about half its time left after 20 moves, so it may be too careful. The first match of "time by stability" also suggests that thinking less costs strength. The time settings are tuned in 6.4.
+- **`bench` takes only 0.2 seconds**, so its speed number is rough. The next planned moment to make it deeper is after 5.8.
+- **Found mates:** close to a forced mate that it has already found, the search visits far more positions than usual. No game was lost on time by it.
+- **Very large `Hash` values:** Linux may promise slightly more memory than the PC has, and stop the program later. That only concerns a `Hash` close to the size of the whole memory. It is not tested.
+
+\* From the checks of the single tasks, not repeated at the end of the stage.
