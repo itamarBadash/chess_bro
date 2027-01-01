@@ -958,7 +958,7 @@ It refuses to start if `FILE` exists, so data is never overwritten. It checks ev
 
 Half-moves are counted from the start position, random ones included. The draw rule looks only at scores from half-move 80 on, so it needs ten of those. The endings by the rules are checked before a search, and checkmate goes before the 50-move rule.
 
-**Kept positions:** all searched ones, except in check, with a noisy best move, with a mate score, or if the search ran out of positions before it finished depth 1. Such a search has no score.
+**Kept positions:** all searched ones, except in check, with a noisy best move, with a mate score, or if the search ran out of positions before it finished depth 1. Such a search has no score, and the ending rules count it as 0.
 
 **Line format:** `<FEN> | <score> | <result>`, for example `... w KQkq - 0 9 | 35 | 1.0`. Score is in centipawns from **White's** side, so it is negated when Black is to move. Result is `1.0` for a White win, `0.5` or `0.0`.
 
