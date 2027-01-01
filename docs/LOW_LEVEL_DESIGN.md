@@ -956,7 +956,9 @@ It refuses to start if `FILE` exists, so data is never overwritten. It checks ev
 | Score within ±10 for 10 half-moves in a row, from half-move 80 (P) | Draw |
 | 400 half-moves (P) | Draw |
 
-**Kept positions:** all searched ones, except in check, with a noisy best move, or with a mate score.
+Half-moves are counted from the start position, random ones included. The draw rule looks only at scores from half-move 80 on, so it needs ten of those. The endings by the rules are checked before a search, and checkmate goes before the 50-move rule.
+
+**Kept positions:** all searched ones, except in check, with a noisy best move, with a mate score, or if the search ran out of positions before it finished depth 1. Such a search has no score.
 
 **Line format:** `<FEN> | <score> | <result>`, for example `... w KQkq - 0 9 | 35 | 1.0`. Score is in centipawns from **White's** side, so it is negated when Black is to move. Result is `1.0` for a White win, `0.5` or `0.0`.
 
@@ -970,14 +972,16 @@ Round `N` lives in `data/rN/`. Bullet is pinned to commit `ba82af5be80205abb930a
 |---|---|
 | Set up, once | `cuda-cudart-dev`, `cuda-nvrtc-dev` and `libcublas-dev`, version 12.8 or newer but not newer than the Windows driver, from NVIDIA's Ubuntu source, with `CUDA_PATH` set to their folder. Ubuntu's own package is 12.4, which is too old for the RTX 5060 |
 | Set up, once | `cargo install --git https://github.com/jw1912/bullet --rev <commit> bullet-utils` |
-| 1. Generate | `tools/datagen.sh N POSITIONS`: 10 processes with seeds `1000 * N + 0..9`, writing `data/rN/00.txt` to `09.txt` |
-| 2. Convert each file | `bullet-utils convert --from text --input 00.txt --output 00.data` |
-| 3. Join | `cat data/rN/??.data > data/rN/all.data` |
+| 1. Generate | `tools/datagen.sh N POSITIONS`: 10 processes at a time. Files of 100,000 positions, at most 1,000 of them, with seeds `1000 * N + 0..999`, named `data/rN/000.txt` and so on |
+| 2. Convert each file | `bullet-utils convert --from text --input 000.txt --output 000.data` |
+| 3. Join | `cat data/rN/???.data > data/rN/all.data` |
 | 4. Shuffle | `bullet-utils shuffle --input all.data --output shuffled.data --mem-used-mb 8192` |
 | 5. Check | `bullet-utils validate --input shuffled.data` |
 | 6. Train | `cargo run --release --manifest-path tools/train/Cargo.toml -- rN data/rN/shuffled.data [more files]` |
 | 7. Install the net | Copy `checkpoints/rN-<last>/quantised.bin` to `nets/net.bin`, and the printed reference scores to `nets/reference.txt` |
 | 8. Prove it | Run the tests, commit on a branch, `tools/match.sh` |
+
+**Stopping and continuing.** The laptop is often unplugged, so a round must survive that. A file is called `.part` until it is complete. Running `tools/datagen.sh` again with the same numbers keeps the complete files and makes the missing ones, so a restart of the PC costs at most the files in progress. The round keeps its own copy of the engine, and `round.txt` with its commit and size. While the charger is out, the processes can simply be frozen (`SIGSTOP`), which costs nothing.
 
 `tools/prepare.sh N` runs steps 2 to 5, and stops if any line fails to convert or `validate` reports an error.
 
