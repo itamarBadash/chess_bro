@@ -871,7 +871,7 @@ struct alignas(64) Network {                // 197,440 bytes
 static_assert(sizeof(Network) == 197440);
 ```
 
-**Embedding:** `net_data.cpp` uses the assembler's `.incbin`, and defines the symbol `netData`. An assembler `.if` stops the build if the file is not 197,440 bytes. It is placed in `.rodata` on Linux and `.rdata` on Windows. CMake lists the net as a dependency, so replacing it triggers a rebuild.
+**Embedding:** `net_data.cpp` uses the assembler's `.incbin`, and defines the symbol `netData`. An assembler `.if` stops the build if the file is not 197,440 bytes. It is placed in `.rodata` on Linux and `.rdata` on Windows, aligned to 64 bytes, because the AVX2 code relies on that. CMake lists the net as a dependency, so replacing it triggers a rebuild.
 
 ### Interface
 
@@ -883,6 +883,8 @@ void refresh(const Network&, const Position&, Accumulator& out);
 void update(const Network&, const Position& before, const Position& after,
             const Accumulator& from, Accumulator& to);
 int  evaluate(const Network&, const Accumulator&, Color sideToMove);
+int  outputSum(const Network&, const Accumulator&, Color sideToMove);       // `sum` below, with AVX2
+int  outputSumPlain(const Network&, const Accumulator&, Color sideToMove);  // the same, only for tests
 ```
 
 Functions take the net as a parameter so that tests can use small invented ones.
@@ -966,7 +968,7 @@ Round `N` lives in `data/rN/`. Bullet is pinned to commit `ba82af5be80205abb930a
 
 | Step | Command |
 |---|---|
-| Set up, once | CUDA toolkit 12.8 or newer from NVIDIA's WSL-Ubuntu packages, with `CUDA_PATH` set to its folder. Ubuntu's own package is 12.4, which is too old for the RTX 5060 |
+| Set up, once | `cuda-cudart-dev`, `cuda-nvrtc-dev` and `libcublas-dev`, version 12.8 or newer but not newer than the Windows driver, from NVIDIA's Ubuntu source, with `CUDA_PATH` set to their folder. Ubuntu's own package is 12.4, which is too old for the RTX 5060 |
 | Set up, once | `cargo install --git https://github.com/jw1912/bullet --rev <commit> bullet-utils` |
 | 1. Generate | `tools/datagen.sh N POSITIONS`: 10 processes with seeds `1000 * N + 0..9`, writing `data/rN/00.txt` to `09.txt` |
 | 2. Convert each file | `bullet-utils convert --from text --input 00.txt --output 00.data` |

@@ -350,7 +350,7 @@ A fixed set of positions at a fixed depth, with a freshly cleared Table. It prin
 | Race and memory checks | ThreadSanitizer, AddressSanitizer, UBSan |
 | Matches | fastchess 1.8.3-alpha, in `~/.local/bin` |
 | Windows `.exe` | MinGW-w64 cross-compiler (posix threads), linked statically |
-| Net training (stage 5, not installed yet) | Bullet at a pinned commit, Rust, NVIDIA's own CUDA toolkit 12.8 or newer (Ubuntu's 12.4 package is too old for the RTX 5060) |
+| Net training (stage 5) | Bullet at a pinned commit, Rust 1.101 (rustup, `minimal` profile), and three CUDA 13.3 packages from NVIDIA's own source for Ubuntu 26.04: `cuda-cudart-dev-13-3`, `cuda-nvrtc-dev-13-3` and `libcublas-dev-13-3`. Bullet uses nothing else of the toolkit, not even `nvcc`. Ubuntu's own CUDA 12.4 is too old for the RTX 5060, and a toolkit newer than the Windows graphics driver (13.4 now) may not work with it |
 | Machine | 20 cores without hyper-threading, 32 GB RAM, RTX 5060 laptop GPU with 8 GB |
 
 Ubuntu packages: `clang-21 libclang-rt-21-dev ninja-build doctest-dev g++-mingw-w64-x86-64-posix`. Mull comes from its GitHub release (`mull` and `mull-21`). The commands carry a version suffix: `clang++-21`, `mull-runner-21`.

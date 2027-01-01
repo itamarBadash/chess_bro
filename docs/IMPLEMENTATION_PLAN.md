@@ -732,13 +732,13 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 ### [ ] 5.1 Install the training tools (user, with the session's help)
 
 - **Who:** The user and the lead.
-1. Rust, inside WSL, from the official installer at https://rustup.rs. Bullet needs 1.87 or newer.
-2. NVIDIA's CUDA toolkit for **WSL-Ubuntu**, from https://developer.nvidia.com/cuda-downloads, package `cuda-toolkit-13-3`. **Do not use Ubuntu's own `nvidia-cuda-toolkit`.** It is version 12.4, and the RTX 5060 needs 12.8 or newer. Do not install a Linux graphics driver: WSL uses the Windows one.
-3. Add `export CUDA_PATH=/usr/local/cuda` to `~/.profile`, and open a new terminal.
+1. Rust, inside WSL, from the official installer at https://rustup.rs, with the `minimal` profile. Bullet needs 1.87 or newer. Installed on 2027-01-01: 1.101.0.
+2. Three packages from NVIDIA's source for **Ubuntu 26.04** (`cuda-keyring`, see https://developer.nvidia.com/cuda-downloads): `cuda-cudart-dev-13-3`, `cuda-nvrtc-dev-13-3` and `libcublas-dev-13-3`, 0.9 GB to download. The plan first named the full toolkit from a separate WSL source. Bullet links only these three libraries, and NVIDIA has retired the WSL source. **Do not use Ubuntu's own `nvidia-cuda-toolkit`.** It is version 12.4, and the RTX 5060 needs 12.8 or newer. Nothing newer than the Windows driver's CUDA version either (13.4 on 2027-01-01). Do not install a Linux graphics driver: WSL uses the Windows one.
+3. Add `export CUDA_PATH=/usr/local/cuda-13.3` to `~/.profile`, and open a new terminal.
 4. The LLD 15 "Set up, once" command for `bullet-utils`.
 
 - **Needs:** nothing, so it can be done early
-- **Done when:** `cargo --version`, `$CUDA_PATH/bin/nvcc --version`, `nvidia-smi` and `bullet-utils help` all work.
+- **Done when:** `cargo --version`, `nvidia-smi` and `bullet-utils help` all work, and `$CUDA_PATH/lib64` holds `libcudart.so`, `libnvrtc.so` and `libcublas.so`. There is no `nvcc`, because nothing uses it.
 - **Commit:** `Record training tool versions`, updating DESIGN.md section 9
 
 ### [ ] 5.2 Datagen
@@ -762,7 +762,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Done when:** a 10-minute run into `data/r0/` goes through `prepare.sh`; the measured positions per hour replaces the estimate in section 4; the user and session have looked over 100 random lines, and the wins, draws and losses are plausible.
 - **Commit:** `Add data generation scripts`
 
-### [ ] 5.4 Net maths
+### [x] 5.4 Net maths
 
 - **Who:** Dev A, alongside 5.2.
 - **Builds:** `Network`, `refresh`, `update`, `evaluate` with plain and AVX2 versions. No embedded net yet, and Search does not use any of it.
