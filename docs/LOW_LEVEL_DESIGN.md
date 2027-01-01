@@ -974,7 +974,7 @@ Round `N` lives in `data/rN/`. Bullet is pinned to commit `ba82af5be80205abb930a
 | Set up, once | `cargo install --git https://github.com/jw1912/bullet --rev <commit> bullet-utils` |
 | 1. Generate | `tools/datagen.sh N POSITIONS`: 10 processes at a time. Files of 100,000 positions, at most 1,000 of them, with seeds `1000 * N + 0..999`, named `data/rN/000.txt` and so on |
 | 2. Convert each file | `bullet-utils convert --from text --input 000.txt --output 000.data` |
-| 3. Join | `cat data/rN/???.data > data/rN/all.data` |
+| 3. Join | `cat data/rN/[0-9][0-9][0-9].data > data/rN/all.data` |
 | 4. Shuffle | `bullet-utils shuffle --input all.data --output shuffled.data --mem-used-mb 8192` |
 | 5. Check | `bullet-utils validate --input shuffled.data` |
 | 6. Train | `cargo run --release --manifest-path tools/train/Cargo.toml -- rN data/rN/shuffled.data [more files]` |
