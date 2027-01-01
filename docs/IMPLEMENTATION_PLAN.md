@@ -741,7 +741,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Done when:** `cargo --version`, `nvidia-smi` and `bullet-utils help` all work, and `$CUDA_PATH/lib64` holds `libcudart.so`, `libnvrtc.so` and `libcublas.so`. There is no `nvcc`, because nothing uses it.
 - **Commit:** `Record training tool versions`, updating DESIGN.md section 9
 
-### [ ] 5.2 Datagen
+### [x] 5.2 Datagen
 
 - **Who:** Dev B, alongside 5.4.
 - **Builds:** the `datagen` command, LLD 15.
