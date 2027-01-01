@@ -729,7 +729,7 @@ No other row failed.
 
 Datagen and the net maths share no files, so the two devs work side by side until 5.6. If 5.4 is late, it can be finished while round 1 is being generated.
 
-### [ ] 5.1 Install the training tools (user, with the session's help)
+### [x] 5.1 Install the training tools (user, with the session's help)
 
 - **Who:** The user and the lead.
 1. Rust, inside WSL, from the official installer at https://rustup.rs, with the `minimal` profile. Bullet needs 1.87 or newer. Installed on 2027-01-01: 1.101.0.
