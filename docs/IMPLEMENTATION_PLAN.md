@@ -26,7 +26,7 @@ This is the order of work for building the engine, from an empty `src/` to stage
 4. The dev reads the LLD sections the task names, in full, before writing anything, and follows the recipes below.
 5. After QA passes the work, the lead merges it and ticks the box here.
 
-**"Needs"** means merged into `main`, not just written. A task marked `[postponed]` was put off by the user: it is not done, and it blocks nothing.
+**"Needs"** means merged into `main`, not just written. A task marked `[postponed]` was put off by the user: it is not done, and it blocks nothing. `[skipped]` is the same, but it is not planned to come back. `[failed]` means built, but it did not pass its match, so it is not in the engine.
 
 **Reading a task.** "LLD 5, tests 1-3" means tests 1 to 3 in the test list of LLD section 5. Unless a folder is given, `.h` files are in `include/` and `.cpp` files in `src/`. A part's tests always go in `tests/test_<part>.cpp`.
 
@@ -551,7 +551,7 @@ One command for the standard checks, so that they run once per commit and everyb
 
 ### [postponed] 3.4 Clock experiment
 
-**Postponed by the user on 2026-12-29. Not done, and neither change has passed.** It came back as task 4.19b, which was skipped. The rest of this task is kept for then.
+**Postponed by the user on 2026-12-29. Not done, and neither change has passed.** It came back as task 4.19b, which was skipped. The rest of this task is kept as it was planned.
 
 - **First change:** played for 15,834 games, then stopped by hand without a verdict: +2.1 ± 4.0 Elo. It is not merged. Its branch `try/clock-divisor` is kept.
 - **Second change:** not built.
