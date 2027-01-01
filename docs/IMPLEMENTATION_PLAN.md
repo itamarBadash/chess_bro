@@ -713,7 +713,7 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 
 No other row failed.
 
-### [ ] 4.21 Close stage 4
+### [x] 4.21 Close stage 4
 
 - **Who:** Dev A takes `search`, Dev B takes `moveorder` (and `table`, if needed). The lead runs the rest.
 - **Does:** mutation runs on `search` and `moveorder`, and on `table` only if it changed after 4.1; one `tools/check.sh --slow --windows`, which covers the tests, the sanitizers and the Windows build; the bench total of the Windows program; compliance; 400 games against Stockfish, starting at level 1920 or higher. Write the stage report (section 5), and have QA check it.
