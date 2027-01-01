@@ -1,0 +1,7 @@
+[package]
+name = "train"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bullet_lib = { git = "https://github.com/jw1912/bullet", rev = "ba82af5be80205abb930a9f94a7024d7ecd3ea6a", features = ["cuda"] }

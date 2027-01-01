@@ -3,3 +3,4 @@ build*/
 /checkpoints/
 *.pgn
 .cache/
+/tools/train/target/
