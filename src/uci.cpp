@@ -1,6 +1,7 @@
 #include "uci.h"
 
 #include "bench.h"
+#include "datagen.h"
 #include "evaluate.h"
 #include "movegen.h"
 
@@ -157,6 +158,7 @@ bool Uci::execute(const Words& words) {
     if (name == "setoption") return setOption(words);
     if (name == "perft") return showPerft(words);
     if (name == "bench") return runBench(words);
+    if (name == "datagen") return runDatagen(words);
 
     if (name == "uci") {
         out.line("id name chess_bro " CHESS_BRO_VERSION);
@@ -269,6 +271,26 @@ bool Uci::runBench(const Words& words) {
     if (depth < 1 || depth >= MaxPly) return complain("usage: bench [depth], with a depth from 1 to 127");
     bench(int(depth), table, out);
     return true;
+}
+
+bool Uci::runDatagen(const Words& words) {
+    endSearch();
+    // The number after the name at `i`. Nothing if it is wrong, or so long that readNumber changed it: such a seed
+    // would repeat the data of another one.
+    auto number = [&](std::size_t i, const char* name, std::int64_t least) {
+        const auto value = words[i] == name ? readNumber(words[i + 1]) : std::nullopt;
+        return value && *value >= least && *value < std::numeric_limits<std::int64_t>::max() ? value : std::nullopt;
+    };
+    const bool withNodes = words.size() == 9;
+    if ((words.size() == 7 || withNodes) && words[1] == "out") {
+        const auto seed = number(3, "seed", 0), positions = number(5, "positions", 1),
+                   nodes = withNodes ? number(7, "nodes", 1) : 5000;
+        if (seed && positions && nodes)
+            return datagen(words[2], {std::uint64_t(*seed), std::uint64_t(*positions), std::uint64_t(*nodes)}, table,
+                           out);
+    }
+    return complain("usage: datagen out FILE seed N positions N [nodes N], with a seed of 0 or more, and at least 1 "
+                    "position and node");
 }
 
 void Uci::go(const Words& words) {

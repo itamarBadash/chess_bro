@@ -564,6 +564,28 @@ TEST_CASE("the time that go waits for an earlier search counts") {
     CHECK(std::stoll(second.substr(time + 6)) >= 100);
 }
 
+TEST_CASE("datagen needs all its words, in order, and whole numbers") {
+    const std::string usage = "info string usage: datagen out FILE seed N positions N [nodes N], with a seed of 0 or "
+                              "more, and at least 1 position and node\n";
+    // None of these may run: the folder does not exist, so that would give another message.
+    const std::string start = "datagen out /nonexistent/file ";
+    for (const std::string& command :
+         {std::string("datagen"), std::string("datagen out"), std::string("datagen out /nonexistent/file"),
+          start + "seed 1", start + "seed 1 positions", start + "seed 1 positions 1 nodes",
+          start + "seed 1 positions 1 nodes 1 more", start + "seed 1 positions 1 depth 1",
+          start + "seeds 1 positions 1", start + "seed 1 games 1",
+          std::string("datagen in /nonexistent/file seed 1 positions 1"), start + "seed -1 positions 1",
+          start + "seed x positions 1", start + "seed 1x positions 1",
+          start + "seed 99999999999999999999 positions 1", start + "seed 1 positions 0", start + "seed 1 positions x",
+          start + "seed 1 positions 1 nodes 0", start + "seed 1 positions 1 nodes -5"}) {
+        CAPTURE(command);
+        CHECK(replies(command) == usage);
+    }
+    const std::string runs = "info string cannot create /nonexistent/file: No such file or directory\n";
+    CHECK(replies(start + "seed 0 positions 1") == runs);
+    CHECK(replies(start + "seed 9223372036854775806 positions 1 nodes 1") == runs);
+}
+
 TEST_CASE("run ends the search before it returns") {
     std::ostringstream os;
     Output out(os);
@@ -590,7 +612,7 @@ TEST_CASE("runOnce runs one command and returns the exit code") {
     }
     for (const char* bad : {"fly", "perft", "perft 13 7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",
                             "perft 1 x", "position fen x", "position startpos moves e2e5",
-                            "position", "setoption", "setoption name Nonsense value 3"}) {
+                            "position", "setoption", "setoption name Nonsense value 3", "datagen"}) {
         CAPTURE(bad);
         CHECK(uci.runOnce(bad) == 1);
     }
@@ -742,11 +764,12 @@ TEST_CASE("quit, or the end of the input, during a search") {
     }
 }
 
-TEST_CASE("ucinewgame, setoption and perft end a search first") {
+TEST_CASE("ucinewgame, setoption, perft and datagen end a search first") {
     Session session;
     for (int i = 0; i < Repeats; ++i)
         for (const char* command :
-             {"ucinewgame", "setoption name Nonsense value 3", "setoption name Hash value 1", "perft 1"}) {
+             {"ucinewgame", "setoption name Nonsense value 3", "setoption name Hash value 1", "perft 1",
+              "datagen"}) {
             CAPTURE(command);
             session.send("go infinite");
             session.send(command);

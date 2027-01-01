@@ -51,6 +51,7 @@ private:
     bool setHash(const std::string& value);
     bool showPerft(const Words& words);
     bool runBench(const Words& words);
+    bool runDatagen(const Words& words);
     void show();
     void go(const Words& words);
     void requestStop();  // the search ends soon after
