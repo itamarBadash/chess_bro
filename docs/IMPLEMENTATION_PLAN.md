@@ -148,8 +148,8 @@ Measured in task 3.3: 2,000 games of the engine against itself took 43 minutes, 
 | `--fixed 2000` | 80 minutes |
 | `--anchor` with 400 games | 11 to 14 minutes, measured in 3.5 |
 | **All of stage 4** (18 rows with a match each) | 4 to 9 days of running, best spread over nights. This was estimated for the old limit of 40,000 games, so it should be less |
-| Data: round 1, 2, 3 and later | 9, 18 and 30 hours |
-| One training run | Unknown. Read it from the first superbatch, times 40 |
+| Data: round 1, 2, 3 and later | 1.7, 3.4 and 5.7 hours, from 17.7 million positions an hour measured in 5.3 with the old evaluation |
+| One training run | About 3 minutes: one superbatch took 3.4 seconds in 5.5, times 40, plus starting up |
 | Two-thread and four-thread matches | Same number of games, 2 and 5 times slower per game |
 | One tuning group | 13 hours |
 | Collecting mistakes (4.0), once, on 2 cores | About 1.5 hours, measured |
@@ -772,7 +772,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Done when:** task check passes with an unchanged bench total; `tools/mutate.sh nnue` has every survivor dealt with; `windows` builds.
 - **Commit:** `Add net evaluation maths`
 
-### [ ] 5.5 Training program
+### [x] 5.5 Training program
 
 - **Who:** Dev A. Write it alongside 5.3, then check it once the trial data exists.
 - **Builds:** `tools/train/`, LLD 15, "Training program".
@@ -787,7 +787,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Who:** The lead runs it. No dev is needed.
 - **Does:** LLD 15, steps 1 to 6 for round 1.
 - **User:** walks through `main.rs` with the session first.
-- **Laptop:** about 9 hours for data on 10 cores, then the training run
+- **Laptop:** about 1.7 hours for data on 10 cores, then about 3 minutes of training on the graphics card
 - **Needs:** 5.3, 5.5
 - **Done when:** `prepare.sh` reports no errors, the training loss falls and levels off, and the last checkpoint exists.
 - **Commit:** none. Data and checkpoints stay out of Git.
@@ -817,13 +817,13 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Who:** The lead runs the long jobs. Dev B makes the branch for each net.
 Repeat for round `N` = 2, 3, and so on, with the amounts in the LLD 15 "Rounds" table:
 
-1. `tools/datagen.sh N POSITIONS`, then `tools/prepare.sh N`. **18 to 30 hours.**
+1. `tools/datagen.sh N POSITIONS`, then `tools/prepare.sh N`. **About 3.4 to 5.7 hours.**
 2. Train on the files the table names.
 3. On branch `try/net-N`, replace `nets/net.bin` and `nets/reference.txt`. LLD 14 tests 5 and 7 must pass.
 4. Match recipe. After a pass, delete the text files of that round.
 
 - **Needs:** 5.8
-- **Done when:** one round from round 3 on has failed to gain. If round 2 fails, round 3 is still done. This holds while the laptop does the work, because one more round costs about 30 hours of data, the training and a match of up to 13 hours. If a second, always-on PC takes over, it is two rounds in a row again.
+- **Done when:** one round from round 3 on has failed to gain. If round 2 fails, round 3 is still done. This holds while the laptop does the work, because one more round costs about 6 hours of data, the training and a match of up to 13 hours. If a second, always-on PC takes over, it is two rounds in a row again.
 - **Commit, per winning round:** `Add net from round N`
 
 ### [ ] 5.10 Close stage 5

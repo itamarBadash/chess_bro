@@ -929,7 +929,7 @@ The net is tried on a branch. When it wins its match, `evaluate.h/.cpp` is delet
 4. The AVX2 version equals the plain one for random totals and weights, including the extremes in the table above.
 5. The embedded net's weights are within the limits above.
 6. Swapping the colours gives the same score.
-7. **Matches the trainer:** `nets/reference.txt` holds the trainer's own output for the first 10 bench positions, one `FEN | score` per line, from the side to move. Ours is within 10 centipawns or 5%, whichever is larger **(P)**. This catches a wrong layout, which would otherwise give nonsense without an error.
+7. **Matches the trainer:** `nets/reference.txt` holds the trainer's own output for the first 10 bench positions, one `FEN | score` per line, from the side to move. Ours is within 40 centipawns or 5%, whichever is larger **(P)**. This catches a wrong layout, which would otherwise give nonsense without an error. The trainer scores with the exact weights and we use rounded ones. With the trial net that alone made a typical difference of 11 centipawns, and 99.9% of 20,000 positions were within 40, so the first limit of 10 failed correct code. Every layout mistake tried was off by more than 150 on at least one of the 10 positions. A missing `outputBias` is too small to show here; test 2 covers it.
 
 ## 15. Datagen and training
 
@@ -952,11 +952,11 @@ It refuses to start if `FILE` exists, so data is never overwritten. It checks ev
 |---|---|
 | Checkmate, stalemate, threefold repetition, 50 moves, too little material | By the rules |
 | A mate score | Win for that side |
-| Score beyond ±1500 for the same side, 4 half-moves in a row (P) | Win for that side |
+| Score beyond ±900 for the same side, 4 half-moves in a row (P) | Win for that side |
 | Score within ±10 for 10 half-moves in a row, from half-move 80 (P) | Draw |
 | 400 half-moves (P) | Draw |
 
-Half-moves are counted from the start position, random ones included. The draw rule looks only at scores from half-move 80 on, so it needs ten of those. The endings by the rules are checked before a search, and checkmate goes before the 50-move rule.
+Half-moves are counted from the start position, random ones included. The draw rule looks only at scores from half-move 80 on, so it needs ten of those. The endings by the rules are checked before a search, and checkmate goes before the 50-move rule. The win limit was first ±1500. The old evaluation scores king and queen against king lower than that, and 5,000 positions per move do not always find the mate, so a quarter of those positions in the trial were saved as draws. With ±900, a sample of 400,000 positions had none.
 
 **Kept positions:** all searched ones, except in check, with a noisy best move, with a mate score, or if the search ran out of positions before it finished depth 1. Such a search has no score, and the ending rules count it as 0.
 
@@ -1012,8 +1012,8 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 | 2 | Net 1 | 60 million | Rounds 1 and 2 |
 | 3 and later | Latest net | 100 million | The last two rounds |
 
-- **Time (P):** at 1 million positions searched per second per core, about 3.3 million kept positions an hour with 10 processes, so 9 hours for round 1. Measure with a 10-minute run first.
-- **Disk:** about 75 bytes a line, so 100 million is about 7.5 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
+- **Time:** the trial run kept 17.7 million positions an hour with 10 processes, on mains power. That is about 1.7 hours for round 1, 3.4 for round 2 and 5.7 for later ones. It will change with the net's speed, and the laptop sometimes runs at half speed, so measure just before each round.
+- **Disk:** about 63 bytes a line, so 100 million is about 6.3 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
 - **If a net loses:** first check test 7 in section 14 and the data by eye. Then try a result weight of 0.4, then twice the data. If round 1 still fails after these, use public Leela data, as DESIGN.md says.
 - **Stop**, from round 3 on, after one round that fails to gain. If a second, always-on PC does the work instead of the laptop, stop after two in a row.
 - After the first winning net, rescale the centipawn numbers in rules 8 and 12 in section 13, because the net's scores are on a slightly different scale. Multiply them by the average size of the net's score divided by that of the old evaluation, over 10,000 positions from round 1. This is one change with one match. If the result is from 0.9 to 1.1, leave the numbers as they are and play no match. Rule 13 counts only material, so it stays.
