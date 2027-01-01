@@ -551,7 +551,7 @@ One command for the standard checks, so that they run once per commit and everyb
 
 ### [postponed] 3.4 Clock experiment
 
-**Postponed by the user on 2026-12-29. Not done, and neither change has passed.** It comes back as task 4.19b, when the search is a different one. The rest of this task is kept for then.
+**Postponed by the user on 2026-12-29. Not done, and neither change has passed.** It came back as task 4.19b, which was skipped. The rest of this task is kept for then.
 
 - **First change:** played for 15,834 games, then stopped by hand without a verdict: +2.1 ± 4.0 Elo. It is not merged. Its branch `try/clock-divisor` is kept.
 - **Second change:** not built.
@@ -686,7 +686,9 @@ The "condition function" is the small inline function in `shortcuts.h` that says
 
 If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use whichever of rows 8 and 11 survived, and skip the task if neither did. For 4.18, if row 6 failed, keep its length limit anyway.
 
-### [ ] 4.19b Clock settings again
+### [skipped] 4.19b Clock settings again
+
+**Skipped by the user on 2026-12-31. Neither match was played.** Both changes make the engine spend its clock more slowly, and that is no longer needed. Rows 1 to 17 already leave a median of 51% after 20 moves and 28% after 40, against 26% and 7% in stage 3. The first match of row 18 also suggests that thinking less costs strength. The time settings can be tuned in 6.4. The rest of this task is kept as it was planned.
 
 - **Who:** Dev B builds, the lead runs the matches.
 - **Does:** both changes of the postponed task 3.4, in the same order and one match each, right after row 18. Each is built and tested against `main` as it is then, because the search will be different. The result from stage 3 does not count here.
@@ -694,7 +696,7 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 - **Needs:** 4.19
 - **Done when:** both matches are logged, and each change that passed is merged.
 
-### [ ] 4.20 Second chances
+### [x] 4.20 Second chances
 
 - **Who:** The dev who wrote the row.
 - **Does:** retry a failed row once, using the match recipe, but only if there is a concrete reason to think that a bug or a badly chosen number made it fail. The reason is written down first. Other failed rows stay out.
@@ -702,11 +704,12 @@ If a "Needs" row other than a foundation failed, treat it as met. For 4.16, use 
 - **Done when:** every failed row has either a logged retry or one line here saying why it gets none.
 - **Commit:** as for the row itself
 
-**Row 18, time by stability: gets a retry.** Its numbers were badly chosen. It lost with -3.5 ± 6.2 Elo over 5,876 games (2026-12-31).
+**Row 18, time by stability: got a retry.** Its numbers were badly chosen. It lost with -3.5 ± 6.2 Elo over 5,876 games (2026-12-31).
 
 - The best move had been steady far more often than it had just changed, so the row mostly saved time. In the first 10 moves after the book it thought 13% less, and searched 0.34 half-moves less deeply. At the end of a game it had 30% of its clock left, against 20% without the row.
 - So the match tested "think less" more than "think when it matters".
 - Retry with × 8/5 after a change and × 9/10 when steady. Worked out from the search times of 300 positions, these keep the average thinking time about the same: 119 ms against 120 with 2 seconds on the clock, and 183 against 181 with 4 seconds. The old numbers gave 109 and 164.
+- **Result: unclear**, +2.2 ± 3.2 Elo over the full 20,000 games (2027-01-01). Unclear counts as a fail (LLD 11), and a row gets only one retry, so it stays out. Both commits are kept on `try/stability-1` and `try/stability`. If it helps at all, then by very little, and 6.4 is the place to look again.
 
 No other row failed.
 

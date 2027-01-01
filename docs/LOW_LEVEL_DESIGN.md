@@ -790,7 +790,7 @@ Unless stated otherwise, a shortcut applies only off the main line, not in check
 | 15 | **Improving** | Prune more when our position is getting worse | `improving` = `eval` is above ours 2 plies ago, or that one is not known (the first 2 plies, or we were in check). In 8, use `depth - 1` if improving. In 11, halve the count if not |
 | 16 | **Continuation history** | History that also considers the previous move | See below |
 | 17 | **Singular extension** | One move is much better than the rest, so look deeper | See below |
-| 18 | **Time by stability** | Think longer when the best move keeps changing | Soft limit × 1.6 if the best move changed at this depth, × 0.9 if unchanged for 4 depths. Never above hard. **Not in yet:** it lost its match with 1.4 and 0.75, and gets one retry (plan, task 4.20) |
+| 18 | **Time by stability** | Think longer when the best move keeps changing | Soft limit × 1.6 if the best move changed at this depth, × 0.9 if unchanged for 4 depths. Never above hard. **Not in the engine:** it lost its match with 1.4 and 0.75, and the retry with these numbers was unclear (plan, task 4.20) |
 
 ### Move order after all of these
 
@@ -830,7 +830,7 @@ This comes after rows 8, 9 and 14, and before the moves are scored. `depth` here
 
 It uses the same frame, so its best line must be cleared before the outer search goes on. Otherwise a node where no move beats `alpha` would store a move from it.
 
-**Time by stability.** Only depths that finished count. After each one, compare its best move with that of the depth before:
+**Time by stability** (not in the engine, kept for a later attempt). Only depths that finished count. After each one, compare its best move with that of the depth before:
 
 - Different: soft limit × 8/5.
 - The same, and this has now been so for at least 4 depths in a row: soft limit × 9/10.

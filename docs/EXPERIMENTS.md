@@ -29,3 +29,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-30 | 7d3ffa4 | 459948f | 0..5 | 3170 | +14.1 ± 8.7 | pass | 3497824 | Row 16: Continuation history. Mistakes: new 105, old 110 of 300 |
 | 2026-12-30 | 3c2ec30 | dca6886 | 0..5 | 7806 | +7.2 ± 5.5 | pass | 3854043 | Row 17: Singular extension. Mistakes: new 114, old 105 of 300 |
 | 2026-12-31 | c12e0d2 | cd1991a | 0..5 | 5876 | -3.5 ± 6.2 | fail | 3854043 | Row 18: Time by stability. Mistakes: new 114, old 114 of 300 |
+| 2026-12-31 | 2c6d15c | 257727d | 0..5 | 20000 | +2.2 ± 3.2 | unclear | 600170 | Row 18 again: Time by stability, 8/5 and 9/10. Mistakes: new 114, old 114 of 300. The laptop slept from 22:40 to 13:32 the next day, after about 19,570 games. The 10 games in progress went on and ended normally |
