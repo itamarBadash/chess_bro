@@ -37,8 +37,8 @@ std::optional<Result> resultByScores(const std::vector<int>& scores, int first) 
     };
     // ">=" below changes nothing: a mate score is never 0.
     if (isMate(scores.back())) return scores.back() > 0 ? Result::WhiteWins : Result::BlackWins;
-    if (inARow(4, 0, [](int score) { return score > 1500; })) return Result::WhiteWins;
-    if (inARow(4, 0, [](int score) { return score < -1500; })) return Result::BlackWins;
+    if (inARow(4, 0, [](int score) { return score > 900; })) return Result::WhiteWins;
+    if (inARow(4, 0, [](int score) { return score < -900; })) return Result::BlackWins;
     if (inARow(10, 80, [](int score) { return std::abs(score) <= 10; })) return Result::Draw;
     if (last >= 399) return Result::Draw;  // the move after this score is the 400th
     return std::nullopt;

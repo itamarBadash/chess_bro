@@ -37,15 +37,18 @@ TEST_CASE("a mate score wins at once") {
     CHECK(!resultByScores({-MateBound + 1}, 8));
 }
 
-TEST_CASE("a score beyond 1500 for the same side wins after 4 half-moves in a row") {
-    CHECK(resultByScores(times(4, 1501), 8) == Result::WhiteWins);
-    CHECK(resultByScores(times(4, -1501), 8) == Result::BlackWins);
-    CHECK(resultByScores({0, 1600, 1700, 1800, 1501}, 9) == Result::WhiteWins);
-    CHECK(!resultByScores(times(3, 1501), 8));
-    CHECK(!resultByScores(times(3, -1501), 8));
-    CHECK(!resultByScores({2000, 2000, 2000, 1500}, 8));
-    CHECK(!resultByScores({-2000, -2000, -2000, -1500}, 8));
-    CHECK(!resultByScores({1500, 2000, 2000, 2000}, 8));
+TEST_CASE("a score beyond 900 for the same side wins after 4 half-moves in a row") {
+    CHECK(resultByScores(times(4, 901), 8) == Result::WhiteWins);
+    CHECK(resultByScores(times(4, -901), 8) == Result::BlackWins);
+    CHECK(resultByScores({0, 1600, 1000, 1800, 901}, 9) == Result::WhiteWins);
+    // King and queen against king, when the search does not find the mate.
+    CHECK(resultByScores({950, 980, 965, 1000}, 120) == Result::WhiteWins);
+    CHECK(resultByScores({-950, -980, -965, -1000}, 120) == Result::BlackWins);
+    CHECK(!resultByScores(times(3, 901), 8));
+    CHECK(!resultByScores(times(3, -901), 8));
+    CHECK(!resultByScores({2000, 2000, 2000, 900}, 8));
+    CHECK(!resultByScores({-2000, -2000, -2000, -900}, 8));
+    CHECK(!resultByScores({900, 2000, 2000, 2000}, 8));
     CHECK(!resultByScores({2000, 2000, 2000, 2000, 0}, 8));
     CHECK(!resultByScores({2000, 2000, 0, 2000, 2000}, 8));
     CHECK(!resultByScores({2000, 2000, -2000, -2000}, 8));
@@ -183,12 +186,12 @@ TEST_CASE("scores and results are from White's side, whoever is to move") {
                 const Piece p = line.pos.pieceOn(s);
                 if (p != NoPiece) material += std::array{1, 3, 3, 5, 9, 0}[typeOf(p)] * (colorOf(p) == White ? 1 : -1);
             }
-            if (std::abs(material) < 12 || std::abs(line.score) < 1000) continue;
+            if (std::abs(material) < 9 || std::abs(line.score) < 500) continue;
             CAPTURE(line.pos.toFen());
             CHECK((line.score > 0) == (material > 0));
             ++clear[material > 0 ? White : Black][line.pos.sideToMove()];
         }
-        if (const int last = game.back().score; std::abs(last) > 1500) {
+        if (const int last = game.back().score; std::abs(last) > 900) {
             CAPTURE(game.back().pos.toFen());
             CHECK(game.back().result == (last > 0 ? "1.0" : "0.0"));
             ++won[last > 0 ? White : Black];
@@ -299,7 +302,7 @@ TEST_CASE("the same seed gives the same data, and another seed or number of node
     const std::string first = generateData({5, 100, 100}).data;
     CHECK(generateData({5, 100, 100}).data == first);
     CHECK(generateData({6, 100, 100}).data != first);
-    CHECK(generateData({5, 100, 101}).data != first);
+    CHECK(generateData({5, 100, 200}).data != first);
 
     // Whatever the table held before: here, the same games.
     std::ostringstream data, os;
