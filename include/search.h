@@ -1,6 +1,7 @@
 #pragma once
 
 #include "moveorder.h"
+#include "nnue.h"
 #include "position.h"
 #include "table.h"
 
@@ -77,13 +78,16 @@ private:
     FollowUps* followUps(int ply, int back);
     // Remembers that the last of these quiet moves just ended a node, and that the ones before it did not.
     void recordCutoff(const Position& pos, const MoveList& quiets, int depth, int ply);
+    int evaluateHere(const Position& pos, int ply) const;  // needs accumulators[ply]
     std::optional<TableHit> probe(const Position& pos, int ply) const;
     // For a node that is complete. `alpha` is the one it started with, and `best` its score.
     void store(const Position& pos, int depth, int alpha, int beta, int ply, int best, int eval);
 
     Table& table;
     const Features features;
+    const Network* net = &netData;    // tests use an invented one
     Frame frames[MaxPly + 1];         // one per half-move
+    Accumulator accumulators[MaxPly + 1];  // for the net, one per half-move too
     History history{};                // kept from search to search, until newGame()
     ContinuationHistory continuation{};  // this too
     std::vector<std::uint64_t> keys;  // of the game's earlier positions, then one per half-move from the root

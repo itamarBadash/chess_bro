@@ -1,6 +1,5 @@
 #include "search.h"
 
-#include "evaluate.h"
 #include "random_games.h"
 #include "shortcuts.h"
 
@@ -29,8 +28,50 @@ using namespace cb;
 
 TEST_SUITE_BEGIN("search");
 
+// Most tests use this net, so that they hold whatever net is built in. It adds up what each piece is worth on its
+// square, in centipawns. 64 pairs of totals share that sum x, as 153 + x and 153 - x. Their squares differ by 612 x,
+// which with a weight of 17 is exactly 1 centipawn for each x. This works up to about 6000.
+static const Network& simpleNet() {
+    static const std::unique_ptr<const Network> made = [] {
+        auto net = std::make_unique<Network>();
+        for (int i = 0; i < 128; ++i) {
+            net->inputBias[i] = 153;
+            net->outputWeights[i] = i % 2 ? -17 : 17;  // of the side to move. The other side's totals do not count
+        }
+        for (int t = Pawn; t <= King; ++t)
+            for (Square s = 0; s < 64; ++s) {
+                const int f = fileOf(s), r = rankOf(s);
+                const int centre = 4 - (std::abs(2 * f - 7) + std::abs(2 * r - 7)) / 2;  // -3 to 3
+                const bool onDOrE = f == 3 || f == 4;
+                const int worth[] = {
+                    95 + 5 * r + (r == 6 ? 30 : !onDOrE ? 0 : r == 1 ? -15 : r == 3 || r == 4 ? 15 : 0),
+                    320 + 10 * centre - (r == 0 ? 10 : 0),
+                    330 + 5 * centre - (r == 0 ? 10 : 0),
+                    500 + (r == 6 ? 20 : r == 0 && onDOrE ? 5 : 0),
+                    900 + 3 * centre,
+                    10 * centre,
+                };
+                for (int i = 0; i < 128; ++i) {
+                    // Spread evenly: the 64 shares differ by 1 at most, and add up to the whole.
+                    const int share = (worth[t] + 64 + (i / 2 + s) % 64) / 64 - 1;
+                    net->inputWeights[64 * t + s][i] = std::int16_t(i % 2 ? -share : share);
+                    net->inputWeights[384 + 64 * t + (s ^ 56)][i] = std::int16_t(i % 2 ? share : -share);
+                }
+            }
+        return net;
+    }();
+    return *made;
+}
+
+static int evaluate(const Position& pos, const Network& net = simpleNet()) {
+    const auto acc = std::make_unique<Accumulator>();
+    refresh(net, pos, *acc);
+    return evaluate(net, *acc, pos.sideToMove());
+}
+
 // Some tests look at what a Searcher remembers.
 struct cb::Inside {
+    static const Network*& net(Searcher& s) { return s.net; }
     static Frame& frame(Searcher& s, int ply) { return s.frames[ply]; }
     static std::uint64_t key(const Searcher& s, int ply) { return s.keys[std::size_t(s.rootIndex + ply)]; }
     static ContinuationHistory& continuation(Searcher& s) { return s.continuation; }
@@ -58,6 +99,7 @@ struct cb::Inside {
         }
     }
     static int search(Searcher& s, const Position& pos, int depth, int alpha, int beta, int ply, Move without = {}) {
+        refresh(*s.net, pos, s.accumulators[ply]);
         return s.search(pos, depth, alpha, beta, ply, without);
     }
 };
@@ -75,7 +117,9 @@ constexpr Features Plain{false, false, false}, OnlyTable{true, false, false}, On
 struct Engine {
     Table table{1};
     Searcher searcher;
-    explicit Engine(Features features = Plain) : searcher(table, features) {}
+    explicit Engine(Features features = Plain, const Network& net = simpleNet()) : searcher(table, features) {
+        Inside::net(searcher) = &net;
+    }
 };
 
 struct Outcome {
@@ -309,11 +353,11 @@ TEST_CASE("the position just before the root counts as before the root") {
 }
 
 TEST_CASE("the best line goes on through quiescence") {
-    // The check on g4 is answered at once, and g8f7 is the only move that keeps e6.
-    const std::vector<Move> line = searchTo(1, fromFen("6k1/8/4p3/3p4/8/8/8/3Q2K1 w - - 0 1")).infos.back().line;
-    REQUIRE(line.size() == 2);
-    CHECK(toText(line[0]) == "d1g4");
-    CHECK(toText(line[1]) == "g8f7");
+    // The check on g4 wins the knight with another check. Then from f8, the king can get to the better square e7.
+    std::string line;
+    const Outcome outcome = searchTo(1, fromFen("2n3k1/8/8/8/8/8/3P4/3Q2K1 w - - 0 1"));
+    for (const Move m : outcome.infos.back().line) line += toText(m) + " ";
+    CHECK(line == "d1g4 g8f8 g4c8 f8e7 ");
 }
 
 TEST_CASE("position count and deepest half-move, worked out by hand") {
@@ -369,9 +413,15 @@ TEST_CASE("an earlier search leaves nothing behind in the same Searcher") {
     }
 }
 
+TEST_CASE("a Searcher uses the built-in net unless a test changes that") {
+    Table table(1);
+    CHECK(Inside::net(*std::make_unique<Searcher>(table)) == &netData);
+}
+
 // The plain rules of the search, with nothing skipped. Shares no code with it.
 struct Minimax {
-    std::vector<std::uint64_t> keys;  // of every position in the current line
+    const Network& net;
+    std::vector<std::uint64_t> keys{};  // of every position in the current line
 
     int search(const Position& pos, int depth) {
         keys.push_back(pos.key());
@@ -391,11 +441,11 @@ private:
             if (pos.insufficientMaterial() || pos.halfmove() >= 100) return 0;
             if (std::count(keys.begin(), keys.end(), pos.key()) > 1) return 0;
         }
-        if (ply == MaxPly) return evaluate(pos);
+        if (ply == MaxPly) return evaluate(pos, net);
         if (depth > 0 && legal.size == 0) return 0;
 
         const bool quiet = depth <= 0 && !inCheck;
-        int best = quiet ? evaluate(pos) : -Infinite;
+        int best = quiet ? evaluate(pos, net) : -Infinite;
         for (int i = 0; i < legal.size; ++i) {
             if (quiet && !isNoisy(pos, legal.moves[i])) continue;
             Position next = pos;
@@ -432,14 +482,17 @@ TEST_CASE("the score equals plain minimax") {
         "8/5k2/5p2/2p5/8/r7/5p2/1K6 b - - 0 1",
     };
     static_assert(std::size(fens) == 20);
-    for (const char* fen : fens) {
-        const Position pos = fromFen(fen);
-        for (int depth = 1; depth <= 3; ++depth) {
-            CAPTURE(fen);
-            CAPTURE(depth);
-            CHECK(searchTo(depth, pos).result.score == Minimax{}.search(pos, depth));
+    for (const Network* net : {&simpleNet(), &netData})
+        for (const char* fen : fens) {
+            const Position pos = fromFen(fen);
+            for (int depth = 1; depth <= 3; ++depth) {
+                CAPTURE(net == &netData);
+                CAPTURE(fen);
+                CAPTURE(depth);
+                CHECK(searchTo(*std::make_unique<Engine>(Plain, *net), depth, pos).result.score ==
+                      Minimax{*net}.search(pos, depth));
+            }
         }
-    }
 }
 
 
@@ -1636,7 +1689,7 @@ TEST_CASE("the longest possible line has 128 half-moves") {
     const Position root = fromFen("4k3/pppppppp/8/8/8/3n4/PPPPPPPP/4K3 w - - 0 1");
     std::vector<Planted> planted;
     std::vector<Move> game;
-    SplitMix64 random{1252};
+    SplitMix64 random{4254};
     Position pos = root;
     while (game.size() < MaxPly) {
         MoveList legal;
@@ -1783,7 +1836,7 @@ TEST_CASE("a mate far outside the window gets its exact score") {
     // The same scores as with the full window. Until the last depth, the score is only about the pieces.
     const struct { const char* fen; int depth, score; } cases[] = {
         {"8/6k1/7R/1R3K2/8/8/8/8 w - - 0 1", 6, Mate - 5},
-        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", 7, -(Mate - 6)},
+        {"8/4P3/8/8/3Q2K1/8/8/5k2 b - - 0 1", 6, -(Mate - 6)},
     };
     for (const auto& [fen, depth, score] : cases) {
         CAPTURE(fen);
@@ -1985,6 +2038,28 @@ TEST_CASE("a score exactly on the lower edge of the window is a miss, because it
         CHECK(!outcome.infos[4].line.empty());
         CHECK(isLegal(root, outcome.result.best));
     }
+}
+
+TEST_CASE("null move: the position after a pass gets its own evaluation") {
+    int passes = 0, positions = 0;
+    playRandomGames([&](const Position&, Move, const Position& root) {
+        if (++positions % 100 != 0) return;
+        const auto engine = std::make_unique<Engine>(Features{});
+        searchTo(*engine, 5, root);
+        MoveList moves;
+        generateLegal(root, moves);
+        for (int i = 0; i < moves.size; ++i) {
+            Position pos = after(root, {moves.moves[i]});
+            if (pos.inCheck()) continue;
+            pos.playNull();
+            const auto hit = engine->table.probe(pos.key(), 2);
+            if (!hit) continue;
+            CAPTURE(pos.toFen());
+            CHECK(hit->eval == evaluate(pos));
+            ++passes;
+        }
+    });
+    CHECK(passes > 100);
 }
 
 TEST_CASE("null move: a node that still wins after a pass ends there, and stores nothing") {
@@ -2833,7 +2908,7 @@ TEST_CASE("improving: after a check there is no evaluation before, whatever othe
 TEST_CASE("late move pruning: the quiet moves of a node with many, and the reduced depth counts") {
     // After g1f1 g8h8 a1b1 Black has 4 left, and 3 after the internal reduction.
     for (const int before : {-2, -1}) {
-        const OpenLine w{.rootDepth = 9, .first = G1f1, .reply = G8h8, .second = makeMove(0, 1), .before = before};
+        const OpenLine w{.rootDepth = 7, .first = G1f1, .reply = G8h8, .second = makeMove(0, 1), .before = before};
         const auto engine = searchLine(w);
         CHECK(engine->table.probe(w.node.key(), 0)->depth == 3);
         MoveList moves;

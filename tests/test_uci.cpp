@@ -1,4 +1,4 @@
-#include "evaluate.h"
+#include "nnue.h"
 #include "position.h"
 #include "uci.h"
 
@@ -78,6 +78,12 @@ TEST_CASE("lines: spaces, carriage returns, empty lines, unknown commands, quit 
     CHECK(replies(" quit \r\nisready\n") == "");
 }
 
+static int evaluate(const Position& pos) {
+    const auto acc = std::make_unique<Accumulator>();
+    refresh(netData, pos, *acc);
+    return evaluate(netData, *acc, pos.sideToMove());
+}
+
 TEST_CASE("d shows the board, FEN, fingerprint and evaluation") {
     const std::string text = replies("d\n");
     CAPTURE(text);
@@ -91,7 +97,7 @@ TEST_CASE("d shows the board, FEN, fingerprint and evaluation") {
                            "R N B Q K B N R\n"
                            "FEN: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\n"
                            "Fingerprint: "));
-    CHECK(text.ends_with("\nEvaluation: 0\n"));
+    CHECK(text.ends_with("\nEvaluation: " + std::to_string(evaluate(Position::start())) + '\n'));
 
     std::ostringstream key;
     key << std::hex << Position::start().key();
@@ -350,7 +356,8 @@ TEST_CASE("mate scores are in full moves, for both signs and for even and odd di
         CAPTURE(score);
         CHECK(infoWith(score).find(" score " + text + " nodes ") != std::string::npos);
     }
-    const std::string winning = repliesInTurn({"position fen 7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", "go depth 4"});
+    // Both sides have only one legal move until the mate, so any net finds it at once.
+    const std::string winning = repliesInTurn({"position fen 7k/1R6/8/R7/8/7p/6pP/7K w - - 0 1", "go depth 3"});
     CHECK(winning.find(" score mate 2 nodes ") != std::string::npos);
     const std::string losing = repliesInTurn({"position fen 7k/1R6/8/8/8/8/R7/6K1 b - - 0 1", "go depth 3"});
     CHECK(losing.find(" score mate -1 nodes ") != std::string::npos);

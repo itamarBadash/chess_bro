@@ -5,7 +5,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -95,19 +97,20 @@ TEST_CASE("a tiny net gives the result worked out by hand") {
 }
 
 TEST_CASE("update equals refresh, after every move of random games and after a pass") {
-    const auto net = randomNet();
+    const std::unique_ptr<const Network> random = randomNet();
     const auto updated = std::make_unique<Accumulator>();  // still holds the totals of another position at each update
-    playRandomGames([&](const Position& before, Move m, const Position& after) {
-        CAPTURE(before.toFen());
-        CAPTURE(toText(m));
-        const auto old = refreshed(*net, before), expected = refreshed(*net, after);
-        Position passed = before;
-        passed.playNull();
-        update(*net, before, passed, *old, *updated);
-        CHECK(std::memcmp(updated.get(), old.get(), sizeof(Accumulator)) == 0);
-        update(*net, before, after, *old, *updated);
-        CHECK(std::memcmp(updated.get(), expected.get(), sizeof(Accumulator)) == 0);
-    });
+    for (const Network* net : {random.get(), &netData})
+        playRandomGames([&](const Position& before, Move m, const Position& after) {
+            CAPTURE(before.toFen());
+            CAPTURE(toText(m));
+            const auto old = refreshed(*net, before), expected = refreshed(*net, after);
+            Position passed = before;
+            passed.playNull();
+            update(*net, before, passed, *old, *updated);
+            CHECK(std::memcmp(updated.get(), old.get(), sizeof(Accumulator)) == 0);
+            update(*net, before, after, *old, *updated);
+            CHECK(std::memcmp(updated.get(), expected.get(), sizeof(Accumulator)) == 0);
+        });
 }
 
 TEST_CASE("the AVX2 sum equals the plain one") {
@@ -174,13 +177,42 @@ TEST_CASE("evaluate at the largest sums, at its limits, and when it rounds") {
 }
 
 TEST_CASE("swapping the colours gives the same score") {
-    const auto net = randomNet();
-    playRandomGames([&](const Position&, Move, const Position& pos) {
-        CAPTURE(pos.toFen());
-        const Position swapped = swapColors(pos);
-        CHECK(evaluate(*net, *refreshed(*net, swapped), swapped.sideToMove()) ==
-              evaluate(*net, *refreshed(*net, pos), pos.sideToMove()));
-    });
+    const std::unique_ptr<const Network> random = randomNet();
+    for (const Network* net : {random.get(), &netData})
+        playRandomGames([&](const Position&, Move, const Position& pos) {
+            CAPTURE(pos.toFen());
+            const Position swapped = swapColors(pos);
+            CHECK(evaluate(*net, *refreshed(*net, swapped), swapped.sideToMove()) ==
+                  evaluate(*net, *refreshed(*net, pos), pos.sideToMove()));
+        });
+}
+
+// Keep this test for every net. Beyond these limits the maths overflows, and the scores are wrong without any error.
+TEST_CASE("the weights of the built-in net are small enough") {
+    const auto largest = [](const auto& weights) {
+        int most = 0;
+        for (const int w : weights) most = std::max(most, std::abs(w));
+        return most;
+    };
+    for (const auto& weights : netData.inputWeights) CHECK(largest(weights) <= 505);
+    CHECK(largest(netData.inputBias) <= 505);
+    CHECK(largest(netData.outputWeights) <= 127);
+}
+
+TEST_CASE("the built-in net gives the scores that the trainer printed") {
+    std::ifstream file(REFERENCE_FILE);
+    int lines = 0;
+    for (std::string line; std::getline(file, line); ++lines) {
+        CAPTURE(line);
+        const std::size_t bar = line.find(" | ");
+        REQUIRE(bar != std::string::npos);
+        const Position pos = fromFen(line.substr(0, bar));
+        const int expected = std::stoi(line.substr(bar + 3));
+        // The trainer uses the exact weights, and we use rounded ones.
+        const int score = evaluate(netData, *refreshed(netData, pos), pos.sideToMove());
+        CHECK(std::abs(score - expected) <= std::max(40, std::abs(expected) / 20));
+    }
+    CHECK(lines == 10);
 }
 
 TEST_SUITE_END();

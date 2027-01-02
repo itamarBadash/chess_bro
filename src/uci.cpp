@@ -2,8 +2,8 @@
 
 #include "bench.h"
 #include "datagen.h"
-#include "evaluate.h"
 #include "movegen.h"
+#include "nnue.h"
 
 #include <algorithm>
 #include <cctype>
@@ -318,6 +318,8 @@ void Uci::endSearch() {
 }
 
 void Uci::show() {
+    const auto acc = std::make_unique<Accumulator>();
+    refresh(netData, pos, *acc);
     std::ostringstream text;
     for (int rank = 7; rank >= 0; --rank)
         for (int file = 0; file < 8; ++file) {
@@ -325,7 +327,7 @@ void Uci::show() {
             text << (p == NoPiece ? '.' : "PNBRQKpnbrqk"[p]) << (file < 7 ? ' ' : '\n');
         }
     text << "FEN: " << pos.toFen() << "\nFingerprint: " << std::hex << pos.key() << std::dec
-         << "\nEvaluation: " << evaluate(pos);
+         << "\nEvaluation: " << evaluate(netData, *acc, pos.sideToMove());
     out.line(text.str());
 }
 

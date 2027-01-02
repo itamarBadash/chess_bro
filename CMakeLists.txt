@@ -13,6 +13,11 @@ add_library(core STATIC ${CORE_SOURCES})
 set_target_properties(core PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(core PUBLIC include)
 
+# A new net file compiles this again. No link-time optimisation, so that the assembler reads the net right here.
+set(NET_FILE ${CMAKE_CURRENT_SOURCE_DIR}/nets/net.bin)
+set_source_files_properties(src/net_data.cpp PROPERTIES OBJECT_DEPENDS ${NET_FILE}
+                            COMPILE_DEFINITIONS NET_FILE="${NET_FILE}" COMPILE_OPTIONS -fno-lto)
+
 # The version is the short Git commit. `.git` is a folder, or a file in a worktree. Without it, this may be a plain copy
 # inside some other repository, whose commit would be wrong.
 set(COMMIT "")
@@ -40,6 +45,9 @@ if(NOT WIN32)
   add_executable(tests ${TEST_SOURCES})
   target_link_libraries(tests PRIVATE core)
   target_compile_options(tests PRIVATE -Wno-cpp)  # doctest includes a header that warns under C++20
+
+  set_source_files_properties(tests/test_nnue.cpp PROPERTIES
+                              COMPILE_DEFINITIONS REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/nets/reference.txt")
 
   enable_testing()
   add_test(NAME unit COMMAND tests --test-suite-exclude=slow)

@@ -8,6 +8,5 @@ includePaths:
   - src/.*
   - include/.*
 excludePaths:
-  - src/evaluate\.cpp
   - include/shortcuts\.h
   - src/main\.cpp

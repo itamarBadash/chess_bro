@@ -15,6 +15,8 @@ struct alignas(64) Network {
 };
 static_assert(sizeof(Network) == 197440);
 
+extern "C" const Network netData;  // nets/net.bin, which net_data.cpp builds into the program
+
 // Both structs need 64-byte alignment, so they are never local variables: GCC on Windows may misalign the stack.
 struct alignas(64) Accumulator {
     std::int16_t side[2][128];  // White's view, Black's view

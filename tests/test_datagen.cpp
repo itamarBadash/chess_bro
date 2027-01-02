@@ -116,17 +116,28 @@ TEST_CASE("the third time of a position is a draw") {
 
 struct Run {
     std::string data, printed;
+    std::vector<std::string> games;  // the parts of `data`, each one written at once
 };
 
 static Run generateData(const DatagenSettings& settings) {
-    std::ostringstream data, os;
+    struct Buffer : std::stringbuf {
+        std::vector<std::string> parts;
+        std::size_t written = 0;
+        int sync() override {
+            parts.push_back(str().substr(written));
+            written = str().size();
+            return 0;
+        }
+    } buffer;
+    std::ostream data(&buffer);
+    std::ostringstream os;
     Output out(os);
     Table table(1);
     CHECK(datagen(data, settings, table, out));
-    return {data.str(), os.str()};
+    return {buffer.str(), os.str(), buffer.parts};
 }
 
-constexpr DatagenSettings SampleSettings{1, 1000, 100};
+constexpr DatagenSettings SampleSettings{1, 3000, 100};
 static const Run& sample() {
     static const Run run = generateData(SampleSettings);
     return run;
@@ -148,65 +159,64 @@ static std::vector<std::string> split(const std::string& text, const std::string
     return parts;
 }
 
-// Checks the form of every line, and returns the lines of each game.
-static std::vector<std::vector<Line>> gamesIn(const std::string& data) {
+// Checks the form of every line, and returns the lines of each game. Leaves out games without any.
+static std::vector<std::vector<Line>> gamesIn(const Run& run) {
     std::vector<std::vector<Line>> games;
-    std::vector<std::string> lines = split(data, "\n");
-    REQUIRE(lines.back() == "");
-    lines.pop_back();
-    for (const std::string& text : lines) {
-        CAPTURE(text);
-        const std::vector<std::string> fields = split(text, " | ");
-        REQUIRE(fields.size() == 3);
-        std::string error;
-        const auto pos = Position::fromFen(fields[0], error);
-        REQUIRE(pos);
-        REQUIRE(pos->toFen() == fields[0]);
-        const int score = std::stoi(fields[1]);
-        REQUIRE(std::to_string(score) == fields[1]);
-        const bool knownResult = fields[2] == "1.0" || fields[2] == "0.5" || fields[2] == "0.0";
-        REQUIRE(knownResult);
+    for (const std::string& part : run.games) {
+        if (part.empty()) continue;
+        games.emplace_back();
+        std::vector<std::string> lines = split(part, "\n");
+        REQUIRE(lines.back() == "");
+        lines.pop_back();
+        for (const std::string& text : lines) {
+            CAPTURE(text);
+            const std::vector<std::string> fields = split(text, " | ");
+            REQUIRE(fields.size() == 3);
+            std::string error;
+            const auto pos = Position::fromFen(fields[0], error);
+            REQUIRE(pos);
+            REQUIRE(pos->toFen() == fields[0]);
+            const int score = std::stoi(fields[1]);
+            REQUIRE(std::to_string(score) == fields[1]);
+            const bool knownResult = fields[2] == "1.0" || fields[2] == "0.5" || fields[2] == "0.0";
+            REQUIRE(knownResult);
 
-        const int moveNumber = std::stoi(fields[0].substr(fields[0].rfind(' ')));
-        const int halfmove = 2 * (moveNumber - 1) + (pos->sideToMove() == Black);
-        if (games.empty() || halfmove <= games.back().back().halfmove) games.emplace_back();
-        games.back().push_back({*pos, halfmove, score, fields[2]});
-        REQUIRE(games.back()[0].result == fields[2]);
+            const int moveNumber = std::stoi(fields[0].substr(fields[0].rfind(' ')));
+            const int halfmove = 2 * (moveNumber - 1) + (pos->sideToMove() == Black);
+            if (!games.back().empty()) REQUIRE(halfmove > games.back().back().halfmove);
+            games.back().push_back({*pos, halfmove, score, fields[2]});
+            REQUIRE(games.back()[0].result == fields[2]);
+        }
     }
     REQUIRE(!games.empty());
     return games;
 }
 
 TEST_CASE("scores and results are from White's side, whoever is to move") {
-    int won[2] = {}, clear[2][2] = {};  // by the side that is ahead, and the side to move
-    for (const auto& game : gamesIn(sample().data)) {
+    // By the side that is ahead, and the side to move. A few may differ with some nets, but not most of them.
+    int won[2] = {}, lost[2] = {}, clear[2][2] = {}, wrong[2][2] = {};
+    for (const auto& game : gamesIn(sample())) {
         for (const Line& line : game) {
             int material = 0;
             for (Square s = 0; s < 64; ++s) {
                 const Piece p = line.pos.pieceOn(s);
                 if (p != NoPiece) material += std::array{1, 3, 3, 5, 9, 0}[typeOf(p)] * (colorOf(p) == White ? 1 : -1);
             }
-            if (std::abs(material) < 9 || std::abs(line.score) < 500) continue;
-            CAPTURE(line.pos.toFen());
-            CHECK((line.score > 0) == (material > 0));
-            ++clear[material > 0 ? White : Black][line.pos.sideToMove()];
+            if (std::abs(material) < 5 || std::abs(line.score) < 300) continue;
+            ++((line.score > 0) == (material > 0) ? clear : wrong)[material < 0][line.pos.sideToMove()];
         }
-        if (const int last = game.back().score; std::abs(last) > 900) {
-            CAPTURE(game.back().pos.toFen());
-            CHECK(game.back().result == (last > 0 ? "1.0" : "0.0"));
-            ++won[last > 0 ? White : Black];
-        }
+        if (const int last = game.back().score; std::abs(last) > 900)
+            ++(game.back().result == (last > 0 ? "1.0" : "0.0") ? won : lost)[last < 0];
     }
     for (const Color ahead : {White, Black}) {
-        CHECK(won[ahead] > 0);
-        CHECK(clear[ahead][White] > 0);
-        CHECK(clear[ahead][Black] > 0);
+        CHECK(won[ahead] > 4 * lost[ahead]);
+        for (const Color toMove : {White, Black}) CHECK(clear[ahead][toMove] > 4 * wrong[ahead][toMove]);
     }
 }
 
 TEST_CASE("no position is in check, has a noisy best move or a mate score") {
     int moves = 0;
-    for (const auto& game : gamesIn(sample().data))
+    for (const auto& game : gamesIn(sample()))
         for (std::size_t i = 0; i < game.size(); ++i) {
             const Line& line = game[i];
             CAPTURE(line.pos.toFen());
@@ -247,19 +257,19 @@ TEST_CASE("a game starts with 8 or 9 random moves, and is dropped if the first s
     limits.nodes = 50;
     const std::atomic<bool> stop = false;
     int played[2] = {}, dropped = 0, unfinished = 0;
-    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+    for (std::uint64_t seed = 1; seed <= 60; ++seed) {
         CAPTURE(seed);
         SplitMix64 random{seed};
         const Position pos = opening(random);
         Table table(1);
         const SearchResult found =
             std::make_unique<Searcher>(table)->run(pos, {}, limits, stop, [](const SearchInfo&) {});
-        const std::string data = generateData({seed, 1, limits.nodes}).data;
+        const Run run = generateData({seed, 1, limits.nodes});
         if (std::abs(found.score) > 400) {
-            CHECK(data == generateData({random.state, 1, limits.nodes}).data);  // as if this game had never been
+            CHECK(run.data == generateData({random.state, 1, limits.nodes}).data);  // as if this game had never been
             ++dropped;
         } else if (!pos.inCheck() && !isNoisy(pos, found.best)) {  // otherwise the first position is not written
-            const Line first = gamesIn(data)[0][0];
+            const Line first = gamesIn(run)[0][0];
             if (found.depth == 0) {
                 CHECK(first.pos.toFen() != pos.toFen());
                 ++unfinished;
@@ -277,25 +287,36 @@ TEST_CASE("a game starts with 8 or 9 random moves, and is dropped if the first s
 }
 
 TEST_CASE("it stops after the game that reaches the number of positions, and prints the totals") {
-    const auto games = gamesIn(sample().data);
+    const auto games = gamesIn(sample());
     std::size_t positions = 0;
-    int white = 0, draws = 0, black = 0;
     for (const auto& game : games) {
         CHECK(positions < SampleSettings.positions);
         positions += game.size();
-        white += game[0].result == "1.0";
-        draws += game[0].result == "0.5";
-        black += game[0].result == "0.0";
     }
     CHECK(positions >= SampleSettings.positions);
-    CHECK(sample().printed == "Finished: " + std::to_string(games.size()) + " games, " + std::to_string(positions) +
-                                  " positions. White won " + std::to_string(white) + ", drew " +
-                                  std::to_string(draws) + ", lost " + std::to_string(black) + "\n");
+    CHECK(sample().printed.starts_with("Finished: " + std::to_string(sample().games.size()) + " games, " +
+                                       std::to_string(positions) + " positions. White won "));
+
+    // A game without any line does not show its result, so this looks at runs of one game, which has a line.
+    int white = 0, black = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        CAPTURE(seed);
+        const Run run = generateData({seed, 1, 100});
+        if (run.games.size() > 1) continue;
+        const std::string result = gamesIn(run)[0][0].result;
+        CHECK(run.printed.ends_with(result == "1.0"   ? ". White won 1, drew 0, lost 0\n"
+                                    : result == "0.5" ? ". White won 0, drew 1, lost 0\n"
+                                                      : ". White won 0, drew 0, lost 1\n"));
+        white += result == "1.0";
+        black += result == "0.0";
+    }
+    CHECK(white > 0);
+    CHECK(black > 0);
 
     // One that is reached exactly needs no further game.
     const DatagenSettings exact{1, games[0].size(), 100}, oneMore{1, games[0].size() + 1, 100};
-    CHECK(gamesIn(generateData(exact).data).size() == 1);
-    CHECK(gamesIn(generateData(oneMore).data).size() == 2);
+    CHECK(gamesIn(generateData(exact)).size() == 1);
+    CHECK(gamesIn(generateData(oneMore)).size() == 2);
 }
 
 TEST_CASE("the same seed gives the same data, and another seed or number of nodes does not") {
@@ -315,37 +336,26 @@ TEST_CASE("the same seed gives the same data, and another seed or number of node
 }
 
 TEST_CASE("a game does not depend on the games before it") {
-    // Two seeds whose second game changes if the first one leaves its move-ordering memory behind.
-    for (const std::uint64_t seed : {9, 12}) {
-        const std::string first = generateData({seed, 1, 200}).data;
+    // Not every second game changes if the first one leaves its move-ordering memory behind, so this looks at many.
+    int pairs = 0;
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        CAPTURE(seed);
+        const Run run = generateData({seed, 1, 200});
+        const std::string& first = run.data;
         SplitMix64 random{seed};
         opening(random);  // so the second game starts from here
         const std::string second = generateData({random.state, 1, 200}).data;
-        CHECK(generateData({seed, gamesIn(first)[0].size() + 1, 200}).data == first + second);
+        if (first == second) continue;  // the game from `seed` was dropped, or has no line
+        CHECK(generateData({seed, gamesIn(run)[0].size() + 1, 200}).data == first + second);
+        ++pairs;
     }
+    CHECK(pairs >= 5);
 }
 
 TEST_CASE("each game is written as soon as it is finished") {
-    struct Buffer : std::stringbuf {
-        std::vector<std::size_t> flushed;
-        int sync() override {
-            flushed.push_back(str().size());
-            return 0;
-        }
-    } buffer;
-    std::ostream data(&buffer);
-    std::ostringstream os;
-    Output out(os);
-    Table table(1);
-    CHECK(datagen(data, {1, 200, 100}, table, out));
-    const auto games = gamesIn(buffer.str());
-    REQUIRE(games.size() > 1);
-    REQUIRE(buffer.flushed.size() == games.size());
-    std::size_t lines = 0;
-    for (std::size_t i = 0; i < games.size(); ++i) {
-        lines += games[i].size();
-        CHECK(split(buffer.str().substr(0, buffer.flushed[i]), "\n").size() == lines + 1);
-    }
+    const Run run = generateData({1, 200, 100});
+    CHECK(gamesIn(run).size() > 1);  // this also checks that no two games were written together
+    CHECK(run.printed.starts_with("Finished: " + std::to_string(run.games.size()) + " games"));
 }
 
 // A folder of our own, as other runs of the tests may be busy at the same time.

@@ -1,6 +1,5 @@
 #include "search.h"
 
-#include "evaluate.h"
 #include "movegen.h"
 #include "moveorder.h"
 #include "shortcuts.h"
@@ -62,6 +61,7 @@ SearchResult Searcher::run(const Position& root, std::vector<std::uint64_t> earl
     generateLegal(root, legal);
     if (legal.size == 0) return {Move{}, root.inCheck() ? -Mate : 0, 0, 0};
 
+    refresh(*net, root, accumulators[0]);
     SearchResult result{legal.moves[0], 0, 0, 0};
     const int maxDepth = limits.depth > 0 ? std::min(limits.depth, MaxPly - 1) : MaxPly - 1;
     for (int depth = 1; depth <= maxDepth; ++depth) {
@@ -150,6 +150,10 @@ void Searcher::recordCutoff(const Position& pos, const MoveList& quiets, int dep
     }
 }
 
+int Searcher::evaluateHere(const Position& pos, int ply) const {
+    return evaluate(*net, accumulators[ply], pos.sideToMove());
+}
+
 std::optional<TableHit> Searcher::probe(const Position& pos, int ply) const {
     return features.table ? table.probe(pos.key(), ply) : std::nullopt;
 }
@@ -171,11 +175,11 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     enterNode(pos, ply);
     if (stopped) return 0;
     if (ply > 0 && isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);
+    if (ply >= MaxPly) return evaluateHere(pos, ply);
 
     const auto hit = probe(pos, ply);
     if (whole && hit && settles(*hit, pos, depth, alpha, beta)) return hit->score;
-    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
+    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluateHere(pos, ply);
     const bool shortcuts = features.shortcuts && allowsShortcuts(inCheck, alpha, beta);
     frames[ply].staticEval = eval;
     const bool improving = isImproving(eval, ply >= 2 ? frames[ply - 2].staticEval : NoScore);
@@ -183,6 +187,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
     if (whole && shortcuts && triesPass(pos, depth, eval, beta, frames[ply - 1].current == Move{})) {
         Position next = pos;
         next.playNull();
+        accumulators[ply + 1] = accumulators[ply];  // the same pieces
         frames[ply].current = Move{};
         const int score = -search(next, depthAfterPass(depth), -beta, -alpha, ply + 1);
         if (stopped) return 0;
@@ -223,6 +228,7 @@ int Searcher::search(const Position& pos, int depth, int alpha, int beta, int pl
         if (shortcuts && losesTooMuch(pos, m, quiet, depth, best)) continue;
         Position next = pos;
         if (!next.play(m)) continue;
+        update(*net, pos, next, accumulators[ply], accumulators[ply + 1]);
         frames[ply].current = m;
         frames[ply].piece = pos.pieceOn(m.from());
         ++moveNumber;
@@ -273,12 +279,12 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
     enterNode(pos, ply);
     if (stopped) return 0;
     if (isDraw(pos, ply)) return 0;
-    if (ply >= MaxPly) return evaluate(pos);
+    if (ply >= MaxPly) return evaluateHere(pos, ply);
 
     const auto hit = probe(pos, ply);
     if (hit && settles(*hit, pos, 0, alpha, beta)) return hit->score;
     const bool inCheck = pos.inCheck();
-    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluate(pos);
+    const int eval = inCheck ? NoScore : hit ? hit->eval : evaluateHere(pos, ply);
     const int oldAlpha = alpha;
     int best = -Infinite;
     if (!inCheck) {
@@ -301,6 +307,7 @@ int Searcher::quiesce(const Position& pos, int alpha, int beta, int ply) {
         if (features.shortcuts && !inCheck && scores[i] < 0) break;
         Position next = pos;
         if (!next.play(m)) continue;
+        update(*net, pos, next, accumulators[ply], accumulators[ply + 1]);
         const int score = -quiesce(next, -beta, -alpha, ply + 1);
         if (stopped) return 0;
         // About "<" in the next two tests, see search().
