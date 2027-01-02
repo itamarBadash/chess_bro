@@ -45,7 +45,6 @@ This settles every item in section 12 of [DESIGN.md](DESIGN.md), for all six sta
 | `attacks.h/.cpp` | Attack tables | 1 |
 | `position.h/.cpp` | Board, FEN, playing a move, fingerprint, draw by material | 1 |
 | `movegen.h/.cpp` | Move lists, perft | 1 |
-| `evaluate.h/.cpp` | Hand-written evaluation, replaced by the net in stage 5 | 2 |
 | `timebudget.h/.cpp` | Clock to time budget | 2 |
 | `search.h/.cpp` | `Searcher`, and `ParallelSearch` from stage 6 | 2 |
 | `moveorder.h/.cpp` | Move scoring; histories, killers and exchange evaluation from stage 4 | 2 |
@@ -319,6 +318,8 @@ std::uint64_t perft(const Position& pos, int depth);
 **Speed check at the end of stage 1:** time perft 6 from the start in `release`. At or above 10 million positions per second per core **(P)**, copying the board is fast enough. Below that, raise it with the user before considering an undo function.
 
 ## 7. Evaluate, first version
+
+The net replaced this in task 5.7. The code is in commit `72d7e63` and earlier ones.
 
 ```cpp
 int evaluate(const Position& pos);
@@ -919,7 +920,10 @@ The limits depend on 128 totals and these scales. Changing either means redoing 
 
 ### Replacing the old evaluation
 
-The net is tried on a branch. When it wins its match, `evaluate.h/.cpp` is deleted and Search calls the net directly. Comparisons with the old evaluation use the old commit.
+Done in task 5.7: `evaluate.h/.cpp` is gone, and Search calls the net directly. Comparisons with the old evaluation use commit `72d7e63`.
+
+- `Searcher` has one `Accumulator` per half-move, and a private pointer to its net. It points to `netData`, and only tests change it. Most search tests use a small invented net that scores much like the old evaluation, so a new net does not change their numbers.
+- `net_data.cpp` is compiled without link-time optimisation, so that the assembler reads the net file right there.
 
 **Tests**
 
@@ -1022,7 +1026,7 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 - **Disk:** about 63 bytes a line, so 100 million is about 6.3 GB of text and 3.2 GB converted. Delete a round's text once its net is accepted.
 - **If a net loses:** first check test 7 in section 14 and the data by eye. Then try a result weight of 0.4, then twice the data. If round 1 still fails after these, use public Leela data, as DESIGN.md says.
 - **Stop**, from round 3 on, after one round that fails to gain. If a second, always-on PC does the work instead of the laptop, stop after two in a row.
-- After the first winning net, rescale the centipawn numbers in rules 8 and 12 in section 13, because the net's scores are on a slightly different scale. Multiply them by the average size of the net's score divided by that of the old evaluation, over 10,000 positions from round 1. This is one change with one match. If the result is from 0.9 to 1.1, leave the numbers as they are and play no match. Rule 13 counts only material, so it stays.
+- **The net's scale.** Net 1's scores are 2.37 times as large as the old evaluation's, as an average over 10,000 positions from round 1. Centipawn numbers chosen for the old evaluation therefore mean less now: those in rules 8 and 12 in section 13, the root's window, the ending rules above, and the limits at which `tools/match.sh` ends a game. Task 5.8 brings the scores back to the old scale with one number, the 400 in section 14. The training program must use the same number as its scale, or the next net would learn from scores that mean something else. This is one change with one match. A later net whose scale is within 10% of that needs no change.
 
 **Tests**
 
@@ -1094,7 +1098,6 @@ includePaths:
   - src/.*
   - include/.*
 excludePaths:
-  - src/evaluate\.cpp
   - include/shortcuts\.h
   - src/main\.cpp
 ```

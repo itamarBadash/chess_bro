@@ -793,7 +793,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Result, 2027-01-02:** 30,018,509 positions from 318,261 games in 1 hour 46 minutes, made by commit `4dfd87f`. White won 33% of the games, 31% were drawn and Black won 36%. Training took 3 minutes. The loss fell from 0.0445 in the first superbatch to 0.0417 in the last, and hardly changed after the 20th.
 - **Commit:** none. Data and checkpoints stay out of Git.
 
-### [ ] 5.7 Embed the net and switch to it
+### [x] 5.7 Embed the net and switch to it
 
 - **Who:** Dev A only. It touches most of the engine.
 - **Builds:** `net_data.cpp`, one `Accumulator` per half-move in `Searcher`, and Search calling the net. Deletes `evaluate.h/.cpp` and `tests/test_evaluate.cpp`.
@@ -802,6 +802,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Needs:** 5.4, 5.6
 - **Done when:** the task check passes in `asan`, `release` and `windows`, a net file of the wrong size stops the build, and the branch `try/net-1` wins its match.
 - **If it loses:** follow "If a net loses" in LLD 15, in that order. If round 1 still fails, stop and talk to the user about public Leela data.
+- **Result, 2027-01-02:** net 1 won 368 of 418 games, lost 25 and drew 25, which is about +400 Elo over the hand-written evaluation (350 to 460). The match took 14 minutes. Both versions searched equally deep, about 16 half-moves. On the 300 collected mistakes, 61 are still wrong, and 114 before.
 - **Commit:** `Replace the hand-written evaluation with the first net`
 
 ### [ ] 5.7b The user's experiment: start the games from real openings
@@ -811,7 +812,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Builds:** the `openings` option of `datagen`, LLD 15, "Starting from openings", and an option of `tools/match.sh` that picks the openings file.
 - **Data:** 30 million positions, as in round 1, with the same settings and the same engine. By then `main` searches with net 1, so the code goes on a branch from `4dfd87f`, the commit that made round 1. Its bench total must still be 600170, which shows that only the start of the games changed. The round is called `r101`, so that it does not mix with the others.
 - **Training:** the same program and settings as net 1, on `r101` alone.
-- **Two halves of the book.** Matches start from the same book. A net trained on those openings would then be tested on positions it has already seen, and could win for that reason alone. So the self-play uses only the odd-numbered openings, and the match only the even-numbered ones. That leaves 17,350 openings for each, and 20,000 games need 10,000.
+- **Two halves of the book.** Matches start from the same book. A net trained on those openings would then be tested on positions it has already seen, and could win for that reason alone. So the self-play uses only the odd-numbered openings, and the match only the even-numbered ones. That leaves 17,350 openings for each, and 20,000 games need 10,000. The halves share no opening and no final position. One move later they can still meet, in 1.4% of the positions, which is too few to matter.
 - **Match:** the net from openings against net 1, otherwise the same commit, with the match recipe.
 - **Decision, fixed before the match:**
   - **It passes:** the net from openings replaces net 1. Later rounds start from the odd-numbered openings, and round 2 trains on `r101` and `r2`. All later matches use the even-numbered openings.
@@ -821,18 +822,19 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Files:** `datagen.h/.cpp`, `uci.cpp`, `tools/datagen.sh`, `tools/match.sh`
 - **Tests first:** LLD 15, tests 7 and 8
 - **Laptop:** about 1.7 hours of self-play on 10 cores, 3 minutes of training and a match of up to 13 hours. **Each needs its own yes from the user.**
-- **Needs:** 5.7. It comes before 5.8, which measures the scale of whichever net wins.
+- **Needs:** 5.7. The match also waits for 5.8, because games are ended at fixed centipawn scores. 5.8 does not touch the data, which comes from the old engine. If the net from openings wins, its scale is measured too.
 - **Done when:** the match is logged, and the result and the start that later rounds use are written here.
 - **Commit, if it passes:** `Start self-play from real openings`
 
 ### [ ] 5.8 Refit two rules to the net's scale
 
 - **Who:** Dev B only.
-- **Does:** the numbers in rules 8 and 12 were chosen for the old evaluation. Take 10,000 positions from round 1, and score each with the old and new programs through `position fen` and `d`. Divide the average size of the new scores by that of the old. **If the result is from 0.9 to 1.1, stop here:** change nothing and play no match, because a match can hardly show such a small difference, and 6.4 tunes both rules anyway. Otherwise multiply the centipawn numbers in rules 8 and 12 by the result, in one change. Rule 13 stays, because it counts only material. Delete round 1's text files after this task, not before.
-- **Files:** `shortcuts.h`
+- **Why:** the numbers in rules 8 and 12 were chosen for the old evaluation. Net 1's scores are 2.37 times as large, measured on 10,000 positions from round 1. The plan was to multiply the numbers in both rules. But the same mismatch is in the root's window, in the ending rules of `datagen` and in the limits at which `tools/match.sh` ends a game: 600 centipawns were 6 pawns, and are about 2.5 now.
+- **Does:** brings the net's scores back to the old scale instead, with one number: the 400 in `evaluate` becomes 169 (400 / 2.37) **(P)**. `SCALE` in the training program gets the same value, so that the scores of round 2 still mean the same winning chance. `nets/reference.txt` is scaled along. Rules 8 and 12 stay as they are. Delete round 1's text files after this task and 5.7b, not before.
+- **Files:** `nnue.cpp`, `tools/train/src/main.rs`, `nets/reference.txt`, and tests with numbers worked out for 400
 - **Needs:** 5.7
-- **Done when:** the result is written here, and the match is logged if there was one. If it fails, keep the old numbers. Stage 6 tuning will visit them again.
-- **Commit:** `Scale pruning margins to the net`
+- **Done when:** the result is written here, and the match is logged if there was one. If it fails, the scale stays, and the limits in `datagen` and `tools/match.sh` are multiplied instead, which needs no match.
+- **Commit:** `Bring the net's scores to the old scale`
 
 ### [ ] 5.9 Further rounds
 

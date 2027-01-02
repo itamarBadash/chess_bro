@@ -32,3 +32,4 @@ One row per match, newest last, added by `tools/match.sh`. LOW_LEVEL_DESIGN.md s
 | 2026-12-31 | 2c6d15c | 257727d | 0..5 | 20000 | +2.2 ± 3.2 | unclear | 600170 | Row 18 again: Time by stability, 8/5 and 9/10. Mistakes: new 114, old 114 of 300. The laptop slept from 22:40 to 13:32 the next day, after about 19,570 games. The 10 games in progress went on and ended normally |
 | 2027-01-01 | badea0c | sf-2500 | fixed | 400 | +106.6 ± 34.7 | fixed | 600170 | Against Stockfish 17.1 at level 2500: 243 wins, 124 losses, 33 draws. The laptop ran at about half its usual speed at the start |
 | 2027-01-01 | badea0c | sf-2700 | fixed | 400 | -139.0 ± 34.4 | fixed | 600170 | Against Stockfish 17.1 at level 2700: 108 wins, 260 losses, 32 draws |
+| 2027-01-02 | 08af908 | 72d7e63 | 0..5 | 418 | +402.5 ± 55.6 | pass | 548426 | First net: round 1, 30 million positions. Mistakes: new 61, old 114 of 300 |
