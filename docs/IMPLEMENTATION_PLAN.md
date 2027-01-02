@@ -751,7 +751,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Done when:** task check passes with an unchanged bench total; mutation run on `datagen` reviewed.
 - **Commit:** `Add self-play data generation`
 
-### [ ] 5.3 Data scripts and trial run
+### [x] 5.3 Data scripts and trial run
 
 - **Who:** Dev B. The lead runs the trial.
 - **Builds:** `tools/datagen.sh` and `tools/prepare.sh`, LLD 15.
@@ -782,7 +782,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Done when:** the check passes, and the time for one superbatch, times 40, is in section 4.
 - **Commit:** `Add training program`
 
-### [ ] 5.6 Round 1: data and training
+### [x] 5.6 Round 1: data and training
 
 - **Who:** The lead runs it. No dev is needed.
 - **Does:** LLD 15, steps 1 to 6 for round 1.
@@ -790,6 +790,7 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **Laptop:** about 1.7 hours for data on 10 cores, then about 3 minutes of training on the graphics card
 - **Needs:** 5.3, 5.5
 - **Done when:** `prepare.sh` reports no errors, the training loss falls and levels off, and the last checkpoint exists.
+- **Result, 2027-01-02:** 30,018,509 positions from 318,261 games in 1 hour 46 minutes, made by commit `4dfd87f`. White won 33% of the games, 31% were drawn and Black won 36%. Training took 3 minutes. The loss fell from 0.0445 in the first superbatch to 0.0417 in the last, and hardly changed after the 20th.
 - **Commit:** none. Data and checkpoints stay out of Git.
 
 ### [ ] 5.7 Embed the net and switch to it
