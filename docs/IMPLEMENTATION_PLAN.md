@@ -803,6 +803,27 @@ Datagen and the net maths share no files, so the two devs work side by side unti
 - **If it loses:** follow "If a net loses" in LLD 15, in that order. If round 1 still fails, stop and talk to the user about public Leela data.
 - **Commit:** `Replace the hand-written evaluation with the first net`
 
+### [ ] 5.7b The user's experiment: start the games from real openings
+
+- **Question, asked by the user:** does self-play that starts from real openings train a better net than self-play that starts from 8 or 9 random moves?
+- **Who:** Dev B for the code. The lead runs the long jobs.
+- **Builds:** the `openings` option of `datagen`, LLD 15, "Starting from openings", and an option of `tools/match.sh` that picks the openings file.
+- **Data:** 30 million positions, as in round 1, with the same settings and the same engine. By then `main` searches with net 1, so the code goes on a branch from `4dfd87f`, the commit that made round 1. Its bench total must still be 600170, which shows that only the start of the games changed. The round is called `r101`, so that it does not mix with the others.
+- **Training:** the same program and settings as net 1, on `r101` alone.
+- **Two halves of the book.** Matches start from the same book. A net trained on those openings would then be tested on positions it has already seen, and could win for that reason alone. So the self-play uses only the odd-numbered openings, and the match only the even-numbered ones. That leaves 17,350 openings for each, and 20,000 games need 10,000.
+- **Match:** the net from openings against net 1, otherwise the same commit, with the match recipe.
+- **Decision, fixed before the match:**
+  - **It passes:** the net from openings replaces net 1. Later rounds start from the odd-numbered openings, and round 2 trains on `r101` and `r2`. All later matches use the even-numbered openings.
+  - **It fails or is unclear:** net 1 and the random starts stay, because they need no extra code or file. The code is not merged.
+- **What it cannot show:** each way gets one net, and two nets from equal data can differ a little by chance. A narrow result is therefore weak evidence about openings in general. The games from openings also have hardly any positions from before move 9, which is part of what is being compared.
+- **Not a training target:** the book's moves only set up the start. The net learns from the positions after them, with our engine's own scores and results.
+- **Files:** `datagen.h/.cpp`, `uci.cpp`, `tools/datagen.sh`, `tools/match.sh`
+- **Tests first:** LLD 15, tests 7 and 8
+- **Laptop:** about 1.7 hours of self-play on 10 cores, 3 minutes of training and a match of up to 13 hours. **Each needs its own yes from the user.**
+- **Needs:** 5.7. It comes before 5.8, which measures the scale of whichever net wins.
+- **Done when:** the match is logged, and the result and the start that later rounds use are written here.
+- **Commit, if it passes:** `Start self-play from real openings`
+
 ### [ ] 5.8 Refit two rules to the net's scale
 
 - **Who:** Dev B only.

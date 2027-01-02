@@ -962,6 +962,12 @@ Half-moves are counted from the start position, random ones included. The draw r
 
 **Line format:** `<FEN> | <score> | <result>`, for example `... w KQkq - 0 9 | 35 | 1.0`. Score is in centipawns from **White's** side, so it is negated when Black is to move. Result is `1.0` for a White win, `0.5` or `0.0`.
 
+**Starting from openings.** Only for the experiment in task 5.7b of the plan. `datagen ... openings FILE` replaces step 2 above: pick a random line of `FILE`, then play 1 or 2 random legal moves, with equal chance. The random moves are needed because a round of 30 million positions takes about 300,000 games, and the book has far fewer openings. After an emptied Table, the same position always gives the same game.
+
+- `FILE` has one FEN per line: the position after the 8 moves of each odd-numbered opening in `8moves_v3.pgn`.
+- Half-moves are still counted from the start position, so the FEN's move number gives the count.
+- Without `openings`, nothing changes: the same seed gives the same file as before.
+
 **Random numbers** come from our own SplitMix64 generator, not the standard library's distributions, which differ between compilers. The same seed always gives the same file.
 
 ### Commands for one round
@@ -1026,6 +1032,8 @@ Before the first round, look over 100 random lines by hand, and check that wins,
 4. No written position is in check, has a noisy best move or has a mate score.
 5. Every line's FEN is accepted by `fromFen`, and every line has three fields.
 6. An existing file, and a folder that cannot be written to, give an error and exit code 1.
+7. For task 5.7b: with `openings`, every game starts from a line of the file plus 1 or 2 moves, and both sides get to move first. A missing or empty file, or a line that `fromFen` refuses, gives an error and exit code 1.
+8. For task 5.7b: without `openings`, a fixed seed gives the same bytes as commit `4dfd87f`.
 
 ## 16. Lazy SMP
 
